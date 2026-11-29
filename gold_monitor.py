@@ -24,6 +24,12 @@ TP_LEVEL = 803.0    # 止盈参考位
 SHORT_TP = 785.0    # 短线机会位: 超过保本价783.7(成本780.8+手续费2.9)即有实际盈利
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
 PULLBACK_PCT = 1.5  # 自近期高点回落幅度(%) → 出仓提醒
+# ---- 月度目标配置(围绕"月赚8000") ----
+MONTH_TARGET = 8000.0  # 月度盈利目标(元)
+HOLDINGS = 166.4949    # 底仓克数
+COST_BASIS = 780.8     # 底仓成本价(元/克)
+FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
+SPECIAL_CASH = 50000.0 # 可动用专项资金(元)
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -208,6 +214,70 @@ def compute_ranges(st):
     st["regime"] = regime
     return eff, notice
 
+def calc_est(price, action):
+    """返回本次机会的理论毛利数字(元)。买入类以目标位795/790测算; 卖出类以保本价783.7测算。"""
+    fee_rt = 2 * FEE_ONE_WAY  # 往返手续费约5.8元/克
+    if action in ("buy762", "buy752"):
+        amt, target = (20000.0, 795.0) if action == "buy762" else (30000.0, 795.0)
+        return max(0.0, (target - price - fee_rt) * amt / price)
+    if action == "buyback":
+        return max(0.0, (790.0 - price - fee_rt) * 30000.0 / price)
+    if action in ("sell", "tp", "pullback", "highlimit"):
+        return max(0.0, (price - FEE_ONE_WAY - COST_BASIS) * HOLDINGS)
+    return 0.0
+
+def gain_estimate(price, action):
+    """估算本次机会的期望收益，服务'月赚8000'目标。均为理论值, 未确认成交。"""
+    est = calc_est(price, action)
+    fee_rt = 2 * FEE_ONE_WAY
+    pct = est / MONTH_TARGET * 100
+    if action in ("buy762", "buy752"):
+        amt, target = (20000.0, 795.0) if action == "buy762" else (30000.0, 795.0)
+        grams = amt / price
+        per_g = target - price - fee_rt
+        if per_g > 0:
+            return (f"💰 收益测算：此处买入约{grams:.0f}克，若反弹到{target:g}兑现，"
+                    f"每克净赚约{per_g:.1f}元，该笔毛利约{est:.0f}元（占月目标{pct:.0f}%）。")
+        return "💰 收益测算：距目标位空间已被手续费吃掉，暂不构成建仓机会。"
+    if action == "buyback":
+        if est > 0:
+            return (f"💰 收益测算：接回约{30000.0/price:.0f}克，若反弹到790兑现，"
+                    f"毛利约{est:.0f}元（占月目标{pct:.0f}%）。")
+        return "💰 收益测算：接回空间不足，谨慎。"
+    if action in ("sell", "tp", "pullback", "highlimit"):
+        per_g = price - FEE_ONE_WAY - COST_BASIS
+        if per_g > 0:
+            return (f"💰 收益测算：现价卖出166.5克(成本780.8)，每克净赚约{per_g:.1f}元，"
+                    f"兑现毛利约{est:.0f}元（占月目标{pct:.0f}%）。")
+        return ""  # 低于保本非盈利机会, 不作为收益测算展示(提醒本身仍保留)
+    return ""
+
+def month_progress(st, price, action, est):
+    """记录当月各机会的'机会价值'(同日同类取最大, 避免重复累加), 返回进度串。
+       注意: 这是系统捕捉到的理论机会价值, 非用户实际成交收益。"""
+    ym = datetime.datetime.now().strftime("%Y-%m")
+    m = st.get("month", {})
+    if m.get("ym") != ym:
+        m = {"ym": ym, "ops": {}}  # 月初清零
+    day = datetime.datetime.now().strftime("%m-%d")
+    key = f"{day}_{action}"
+    m["ops"][key] = max(m["ops"].get(key, 0.0), round(est, 1))
+    st["month"] = m
+    total = sum(m["ops"].values())
+    n = len(m["ops"])
+    pct = min(100.0, total / MONTH_TARGET * 100)
+    return (f"📅 本月机会账：{n}笔，机会价值约 {total:.0f} 元 / 目标 {MONTH_TARGET:.0f}"
+            f"（{pct:.0f}%）。此为理论机会，非实际成交收益。")
+
+def month_status(st):
+    """只读：返回当前月度账本进度串(不新增记录)。"""
+    m = st.get("month", {})
+    total = sum(m.get("ops", {}).values())
+    n = len(m.get("ops", {}))
+    pct = min(100.0, total / MONTH_TARGET * 100)
+    return (f"📅 本月机会账：{n}笔，机会价值约 {total:.0f} 元 / 目标 {MONTH_TARGET:.0f}"
+            f"（{pct:.0f}%）。此为理论机会，非实际成交收益。")
+
 def main():
     test = "--test" in sys.argv
     now = datetime.datetime.now()
@@ -250,6 +320,7 @@ def main():
     tiers = st.get("tiers", {})
     tp_done = st.get("tp", False)
     changed = False
+    gains = []  # 本次触发的各机会收益测算(附到正文)
 
     # ---- 补仓档位: 跌破即提醒一次, 回升3元以上重置 ----
     extras = []
@@ -257,6 +328,9 @@ def main():
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):
             extras.append(f"补仓档位{lvl:g}已触及, 可买入")
+            act = "buy762" if abs(lvl - 762.0) < 6 else "buy752"
+            gains.append(gain_estimate(price, act))
+            month_progress(st, price, act, calc_est(price, act))
             tiers[key] = True
             changed = True
         elif price > lvl + RESET_GAP and tiers.get(key):
@@ -273,6 +347,8 @@ def main():
     drop_pct = (pb["high"] - price) / pb["high"] * 100 if pb.get("high") else 0.0
     if drop_pct >= PULLBACK_PCT and not pb.get("done"):
         extras.append(f"高位回落{drop_pct:.1f}%({pb['high']:g}→{price:g}), 可减仓/止盈")
+        gains.append(gain_estimate(price, "pullback"))
+        month_progress(st, price, "pullback", calc_est(price, "pullback"))
         pb["done"] = True
         changed = True
     elif pb.get("done") and drop_pct < PULLBACK_PCT / 3:
@@ -283,6 +359,8 @@ def main():
     # ---- 止盈参考位: 升破即提醒一次, 回落3元以上重置 ----
     if price >= eff["tp"] and not tp_done:
         extras.append(f"止盈参考位{eff['tp']:g}已升破")
+        gains.append(gain_estimate(price, "tp"))
+        month_progress(st, price, "tp", calc_est(price, "tp"))
         tp_done = True
         changed = True
     elif price < eff["tp"] - RESET_GAP and tp_done:
@@ -293,6 +371,8 @@ def main():
     stp_done = st.get("stp", False)
     if price >= SHORT_TP and not stp_done:
         extras.append(f"短线机会位{SHORT_TP:g}已到(保本783.7)。操作: 可部分卖出高抛, 等回落{SWING_SPREAD:g}元以上再接回")
+        gains.append(gain_estimate(price, "sell"))
+        month_progress(st, price, "sell", calc_est(price, "sell"))
         stp_done = True
         changed = True
         sw = st.get("swing", {})
@@ -313,6 +393,8 @@ def main():
         elif sell_ref - price >= SWING_SPREAD and not swing.get("bought"):
             extras.append(f"波段接回提醒: 较卖出参考价{sell_ref:g}已低{sell_ref-price:g}元/克"
                           f"(现价{price:g}), 价差可覆盖往返手续费约5.7元/克, 可考虑接回")
+            gains.append(gain_estimate(price, "buyback"))
+            month_progress(st, price, "buyback", calc_est(price, "buyback"))
             swing["bought"] = True
             changed = True
     st["swing"] = swing
@@ -324,9 +406,22 @@ def main():
     threshold_hit = price > eff["high"] or price < low
     trig = (f"已超过上限 {eff['high']:g} 元/克" if price > eff["high"]
             else (f"已跌破{period}下限 {low:g} 元/克" if price < low else None))
+    # 越限本身也是机会: 超上限=卖出兑现, 跌破下限=低位建仓; 若该类机会上述已记过则不重复
+    if threshold_hit:
+        act = "highlimit" if price > eff["high"] else ("buy752" if price <= eff["tiers"][-1] else "buy762")
+        day_key = datetime.datetime.now().strftime("%m-%d") + "_" + act
+        if day_key not in st.get("month", {}).get("ops", {}):
+            month_progress(st, price, act, calc_est(price, act))
+        gnew = gain_estimate(price, act)
+        if gnew and gnew not in gains:
+            gains.insert(0, gnew)
 
-    # 附加内容: 策略提示 + 区间调整通知
+    # 附加内容: 收益测算 + 策略提示 + 区间调整 + 月度账本
     tail = ""
+    uniq_gains = list(dict.fromkeys(g for g in gains if g))  # 去重
+    if uniq_gains:
+        tail += "\n\n---\n\n**🎯 围绕月目标8000:**\n\n" + "\n\n".join(uniq_gains)
+    tail += "\n\n" + month_status(st)
     if advisory:
         tail += "\n\n---\n\n**📋 策略提示:** " + advisory
     if notice:
@@ -359,6 +454,7 @@ def main():
         log(f"SILENT ({period}) price={price} source={source}")
         return
 
+    save_state(st)  # 保存越限分支可能新增的月度账本记录
     ok = push_wechat(title, desp)
     log(f"ALERT ({period}) price={price} trig={trig} extras={extras} "
         f"range={eff['high']:g}/{low:g} push={'OK' if ok else 'FAILED'}")

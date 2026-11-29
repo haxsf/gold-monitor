@@ -22,6 +22,7 @@ LOW_NIGHT = 750.0   # 晚间下限
 BUY_TIERS = [762.0, 752.0]  # 补仓档位（先到先报，从高到低）
 TP_LEVEL = 803.0    # 止盈参考位
 SHORT_TP = 785.0    # 短线机会位: 超过保本价783.7(成本780.8+手续费2.9)即有实际盈利
+SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
 PULLBACK_PCT = 1.5  # 自近期高点回落幅度(%) → 出仓提醒
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
@@ -291,12 +292,30 @@ def main():
     # ---- 短线机会位: 站上保本价之上的盈利区即提醒(升破一次, 回落3元重置) ----
     stp_done = st.get("stp", False)
     if price >= SHORT_TP and not stp_done:
-        extras.append(f"短线机会位{SHORT_TP:g}已到(保本783.7), 短线可考虑落袋")
+        extras.append(f"短线机会位{SHORT_TP:g}已到(保本783.7)。操作: 可部分卖出高抛, 等回落{SWING_SPREAD:g}元以上再接回")
         stp_done = True
         changed = True
+        sw = st.get("swing", {})
+        if price > sw.get("sell", 0):
+            sw["sell"], sw["bought"] = price, False  # 记录卖出参考价, 供波段接回跟踪
+            st["swing"] = sw
     elif price < SHORT_TP - RESET_GAP and stp_done:
         stp_done = False
         changed = True
+
+    # ---- 波段低吸: 已有卖出参考价时, 回落 >= SWING_SPREAD → 接回提醒; 创新高则上调参考价重新武装 ----
+    swing = st.get("swing", {})
+    sell_ref = swing.get("sell")
+    if sell_ref:
+        if price > sell_ref + 0.5:
+            swing["sell"], swing["bought"] = price, False
+            changed = True
+        elif sell_ref - price >= SWING_SPREAD and not swing.get("bought"):
+            extras.append(f"波段接回提醒: 较卖出参考价{sell_ref:g}已低{sell_ref-price:g}元/克"
+                          f"(现价{price:g}), 价差可覆盖往返手续费约5.7元/克, 可考虑接回")
+            swing["bought"] = True
+            changed = True
+    st["swing"] = swing
 
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     save_state(st)

@@ -21,6 +21,7 @@ LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
 BUY_TIERS = [762.0, 752.0]  # 补仓档位（先到先报，从高到低）
 TP_LEVEL = 803.0    # 止盈参考位
+SHORT_TP = 785.0    # 短线机会位: 超过保本价783.7(成本780.8+手续费2.9)即有实际盈利
 PULLBACK_PCT = 1.5  # 自近期高点回落幅度(%) → 出仓提醒
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
@@ -287,7 +288,17 @@ def main():
         tp_done = False
         changed = True
 
-    st["tiers"], st["tp"] = tiers, tp_done
+    # ---- 短线机会位: 站上保本价之上的盈利区即提醒(升破一次, 回落3元重置) ----
+    stp_done = st.get("stp", False)
+    if price >= SHORT_TP and not stp_done:
+        extras.append(f"短线机会位{SHORT_TP:g}已到(保本783.7), 短线可考虑落袋")
+        stp_done = True
+        changed = True
+    elif price < SHORT_TP - RESET_GAP and stp_done:
+        stp_done = False
+        changed = True
+
+    st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     save_state(st)
 
     # ---- 阈值判断(使用自适应后的区间) ----

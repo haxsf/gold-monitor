@@ -1,8 +1,12 @@
 name: gold-price-monitor
 on:
   schedule:
-    - cron: "*/3 * * * *"   # 每3分钟(GitHub可能限流至最低5分钟间隔)
+    - cron: "*/3 * * * *"   # 每3分钟(GitHub会限流至约45-55分钟一次, 故本地沙箱+补报机制为主力)
   workflow_dispatch:
+
+concurrency:
+  group: gold-monitor
+  cancel-in-progress: false
 
 jobs:
   monitor:
@@ -16,6 +20,15 @@ jobs:
           key: gold-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             gold-state-
+      - name: 合并仓库最新状态(本地推送过则以其为准, 防重复报)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/gold_state.json" \
+            -o /tmp/remote_state.json || true
+          python3 merge_state.py
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

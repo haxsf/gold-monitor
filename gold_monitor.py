@@ -401,6 +401,18 @@ def blind_spot_report(st, eff, low, is_day, in_quiet, price, now):
             "> 补报数据取沪金主力5分钟线，与 Au(T+D) 价差约 0.1~0.3 元/克，仅用于判断触没触及档位。")
     return title, desp
 
+# 交易时段(Au(T+D)): 周一至周五 9:00-11:30 / 13:30-15:30 / 20:00-次日2:30
+# 周六 2:30 收盘 → 周一 9:00 开盘, 期间休市约54.5小时
+def market_open(dt):
+    wd, t = dt.weekday(), dt.hour * 60 + dt.minute
+    if wd == 6:                      # 周日: 全天休市(周日晚无夜盘)
+        return False
+    if t < 150:                      # 00:00-02:30 属前一日夜盘; 唯周一凌晨例外(前夜是周日)
+        return wd != 0
+    if wd == 5:                      # 周六 02:30 后 → 休市
+        return False
+    return (540 <= t < 690) or (810 <= t < 930) or t >= 1200   # 9:00-11:30 / 13:30-15:30 / 20:00-24:00
+
 def main():
     test = "--test" in sys.argv
     now = datetime.datetime.now()
@@ -413,12 +425,23 @@ def main():
         print("test push:", "OK" if ok else "FAILED")
         return
 
+    # ---- 休市/日内小休: 不取价、不判断、不补报(没有成交, 判断无意义且会污染补报) ----
+    st0 = load_state()
+    if not market_open(now):
+        if now.minute < 3:  # 每小时只记一条, 避免刷屏
+            wk = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][now.weekday()]
+            log(f"CLOSED (休市) {wk} {now.strftime('%H:%M')}")
+        st0["last_run"] = now.isoformat(timespec="seconds")
+        save_state(st0)
+        return
+
+
     price, source, meta = get_gold_price()
     if price is None:
         log("SILENT (price unavailable)")
         return
 
-    st = load_state()
+    st = st0
 
     # ---- 深夜窗口判定: 监测照常, 仅影响消息类型 ----
     in_quiet = (now.hour >= QUIET_START or now.hour < QUIET_END)

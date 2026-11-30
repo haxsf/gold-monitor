@@ -21,16 +21,17 @@ LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
 BUY_TIERS = [762.0, 752.0]  # 补仓档位（先到先报，从高到低）
 TP_LEVEL = 803.0    # 止盈参考位
-SHORT_TP = 785.0    # 短线机会位: 超过保本价783.7(成本780.8+手续费2.9)即有实际盈利
+SHORT_TP = 785.0    # 短线机会位(新保本782.61之上的利润区)
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
 PULLBACK_PCT = 1.0  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
-BREAKEVEN = 783.7   # 保本价(成本780.8+单边手续费2.9): 冲高后跌破→利润回吐提醒
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
-HOLDINGS = 166.4949    # 底仓克数
-COST_BASIS = 780.8     # 底仓成本价(元/克)
+HOLDINGS = 231.0944    # 底仓166.4949克 + 11-30夜盘774补仓64.5995克(5万)
+COST_BASIS = 779.71    # 新均价(含11-30补仓买入手续费)
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
-SPECIAL_CASH = 50000.0 # 可动用专项资金(元)
+BREAKEVEN = 782.61     # 保本价(新均价+卖出手续费2.9)
+SPECIAL_CASH = 0.0     # 专项资金已于11-30夜盘774全部补仓
+BUY_TIERS = []         # 弹药已用完, 补仓档停用; 若后续追加资金再启用
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -227,7 +228,7 @@ def build_advisory(price, meta, st, quiet=False):
             if notes.get("trend_dir") != "down" or notes.get("trend_cum", 0.0) - s >= 1.0:
                 notes["trend_dir"], notes["trend_cum"] = "down", s
                 trend_msg = (f"近3日连跌{s:.1f}%，趋势向下。操作："
-                             "补仓档下移到756/746再接；跌破750减仓1/3~1/2；反弹过783.7再卖。")
+                             "暂无补仓弹药(11-30已774补5万)；跌破750考虑减仓1/3；反弹过782.6减仓保本。")
         elif notes.get("trend_dir"):
             # 趋势信号消失 → 重置, 下次新趋势形成时立即提醒
             notes["trend_dir"], notes["trend_cum"] = "", 0.0
@@ -300,7 +301,7 @@ def compute_ranges(st):
     return eff, notice
 
 def calc_est(price, action):
-    """返回本次机会的理论毛利数字(元)。买入类以目标位795/790测算; 卖出类以保本价783.7测算。"""
+    """返回本次机会的理论毛利数字(元)。卖出类以保本价测算。"""
     fee_rt = 2 * FEE_ONE_WAY  # 往返手续费约5.8元/克
     if action in ("buy762", "buy752"):
         amt, target = (20000.0, 795.0) if action == "buy762" else (30000.0, 795.0)
@@ -573,7 +574,7 @@ def main():
             tiers[key] = False
             changed = True
 
-    # ---- 利润保护: ①冲高后跌破保本价783.7→利润回吐提醒; ②高位回落>=1%→出仓提醒(操作类,深夜也发) ----
+    # ---- 利润保护: ①冲高后跌破保本价→利润回吐提醒; ②高位回落>=1%→出仓提醒(操作类,深夜也发) ----
     closes_hi = max((c["c"] for c in st.get("closes", [])[-5:]), default=price)
     day_hi = meta["high"] if meta else price
     recent_high = max(day_hi, closes_hi)
@@ -618,7 +619,7 @@ def main():
     # ---- 短线机会位: 站上保本价之上的盈利区即提醒(升破一次, 回落3元重置) ----
     stp_done = st.get("stp", False)
     if price >= SHORT_TP and not stp_done:
-        extras.append(f"短线机会位{SHORT_TP:g}已到(保本783.7)。操作: 可部分卖出高抛, 等回落{SWING_SPREAD:g}元以上再接回")
+        extras.append(f"短线机会位{SHORT_TP:g}已到(保本{BREAKEVEN:g})。操作: 可部分卖出高抛, 等回落{SWING_SPREAD:g}元以上再接回")
         gains.append(gain_estimate(price, "sell"))
         month_progress(st, price, "sell", calc_est(price, "sell"))
         stp_done = True
@@ -657,7 +658,12 @@ def main():
             else (f"已跌破{period}下限 {low:g} 元/克" if price < low else None))
     # 越限本身也是机会: 超上限=卖出兑现, 跌破下限=低位建仓; 若该类机会上述已记过则不重复
     if threshold_hit:
-        act = "highlimit" if price > eff["high"] else ("buy752" if price <= eff["tiers"][-1] else "buy762")
+        if price > eff["high"]:
+            act = "highlimit"
+        elif eff["tiers"] and price <= eff["tiers"][-1]:
+            act = "buy752"
+        else:
+            act = "buy762"  # 弹药已尽(BUY_TIERS=[])时跌破下限仍提示低位机会
         day_key = datetime.datetime.now().strftime("%m-%d") + "_" + act
         if day_key not in st.get("month", {}).get("ops", {}):
             month_progress(st, price, act, calc_est(price, act))

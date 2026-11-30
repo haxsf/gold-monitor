@@ -23,7 +23,8 @@ BUY_TIERS = [762.0, 752.0]  # 补仓档位（先到先报，从高到低）
 TP_LEVEL = 803.0    # 止盈参考位
 SHORT_TP = 785.0    # 短线机会位: 超过保本价783.7(成本780.8+手续费2.9)即有实际盈利
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
-PULLBACK_PCT = 1.5  # 自近期高点回落幅度(%) → 出仓提醒
+PULLBACK_PCT = 1.0  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
+BREAKEVEN = 783.7   # 保本价(成本780.8+单边手续费2.9): 冲高后跌破→利润回吐提醒
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
 HOLDINGS = 166.4949    # 底仓克数
@@ -337,15 +338,27 @@ def main():
             tiers[key] = False
             changed = True
 
-    # ---- 高位回落: 自近期高点回落 >= 1.5% → 出仓提醒(操作类, 深夜也发); 创新高后重置 ----
+    # ---- 利润保护: ①冲高后跌破保本价783.7→利润回吐提醒; ②高位回落>=1%→出仓提醒(操作类,深夜也发) ----
     closes_hi = max((c["c"] for c in st.get("closes", [])[-5:]), default=price)
     day_hi = meta["high"] if meta else price
     recent_high = max(day_hi, closes_hi)
     pb = st.get("pullback", {})
     if recent_high > pb.get("high", 0):
-        pb = {"high": recent_high, "done": False}  # 创新高 → 重新武装
+        pb = {"high": recent_high, "done": False, "be_done": False}  # 创新高 → 全部重新武装
     drop_pct = (pb["high"] - price) / pb["high"] * 100 if pb.get("high") else 0.0
-    if drop_pct >= PULLBACK_PCT and not pb.get("done"):
+
+    # ① 利润回吐: 曾冲上短线机会位785(有过浮盈机会), 现跌破保本价 → 提醒一次, 重新站上保本+3元才重置
+    if pb.get("high", 0) >= SHORT_TP and price < BREAKEVEN and not pb.get("be_done"):
+        extras.append(f"⚠️利润回吐: 曾冲高{pb['high']:g}, 现跌破保本价{BREAKEVEN:g}(现价{price:g}), "
+                      "浮盈归零转亏, 考虑减仓保本/等更低接回")
+        pb["be_done"] = True
+        changed = True
+    elif price > BREAKEVEN + RESET_GAP and pb.get("be_done"):
+        pb["be_done"] = False
+        changed = True
+
+    # ② 高位回落: 回落>=1%且仍在保本之上 → 出仓提醒(与①互斥, 避免没利润时还说止盈)
+    if drop_pct >= PULLBACK_PCT and not pb.get("done") and price >= BREAKEVEN:
         extras.append(f"高位回落{drop_pct:.1f}%({pb['high']:g}→{price:g}), 可减仓/止盈")
         gains.append(gain_estimate(price, "pullback"))
         month_progress(st, price, "pullback", calc_est(price, "pullback"))

@@ -23,7 +23,7 @@ jobs:
       - name: 监测金价并按规则推送
         env:
           GOLD_SENDKEY: ${{ secrets.GOLD_SENDKEY }}
-        run: python3 gold_monitor.py
+        run: python3 -u gold_monitor.py
       - name: 保存提醒状态
         if: always()
         uses: actions/cache/save@v4

@@ -11,7 +11,7 @@
 用法: python3 gold_monitor.py [--test]   # --test 强制发送一条测试推送验证通道
 环境变量 GOLD_SENDKEY 可覆盖默认SendKey(GitHub Actions使用)
 """
-import sys, os, json, datetime, traceback
+import sys, os, json, datetime, traceback, base64
 import requests
 
 # ===== 配置 =====
@@ -61,6 +61,50 @@ def save_state(st):
     try:
         with open(STATE_FILE, "w", encoding="utf-8") as f:
             json.dump(st, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+GH_REPO = "haxsf/gold-monitor"
+
+def _gh_token():
+    """token 只从环境变量或本地凭据文件读取, 绝不写进代码(避免被 GitHub secret 扫描拦截)"""
+    t = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if t:
+        return t
+    try:
+        with open(os.path.join(BASE, ".gh_token"), encoding="utf-8") as f:
+            return f.read().strip() or None
+    except Exception:
+        return None
+
+def sync_state_to_github(st):
+    """本地有推送后, 把状态推到仓库, 供云端读取复用以避免"两边各报一次"。
+    失败静默(不影响监测); 云端自身不执行。"""
+    if os.environ.get("GITHUB_ACTIONS"):
+        return
+    token = _gh_token()
+    if not token:
+        return
+    now = datetime.datetime.now()
+    try:
+        last = datetime.datetime.fromisoformat(st.get("_sync", "2000-01-01T00:00:00"))
+    except Exception:
+        last = datetime.datetime(2000, 1, 1)
+    if (now - last).total_seconds() < 300:
+        return
+    try:
+        u = f"https://api.github.com/repos/{GH_REPO}/contents/gold_state.json"
+        h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
+        r = requests.get(u, headers=h, timeout=10, verify=CA)
+        payload = {k: v for k, v in st.items() if k != "_sync"}
+        body = {"message": "state: sync from sandbox",
+                "content": base64.b64encode(json.dumps(payload, ensure_ascii=False).encode()).decode()}
+        if r.status_code == 200:
+            body["sha"] = r.json().get("sha")
+        p = requests.put(u, headers=h, json=body, timeout=15, verify=CA)
+        if p.status_code in (200, 201):
+            st["_sync"] = now.isoformat(timespec="seconds")
+            save_state(st)
     except Exception:
         pass
 
@@ -559,6 +603,8 @@ def main():
     ok = push_wechat(title, desp)
     log(f"ALERT ({period}) price={price} trig={trig} extras={extras} "
         f"range={eff['high']:g}/{low:g} push={'OK' if ok else 'FAILED'}")
+    if ok:
+        sync_state_to_github(st)  # 同步"已报标记"到仓库, 云端复用以防重复报
 
 if __name__ == "__main__":
     try:

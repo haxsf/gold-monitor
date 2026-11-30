@@ -108,36 +108,71 @@ def sync_state_to_github(st):
     except Exception:
         pass
 
-def get_gold_price():
-    """获取金价。返回 (最新价, 来源, meta) ，meta含昨收/最高/最低/日期，用于波动与趋势分析。"""
+def get_spot_conv():
+    """伦敦金(现货XAU)折算为元/克。返回 (折算价, meta)。国际盘时段用于接替T+D。"""
     headers = {"Referer": "https://finance.sina.com.cn"}
-    try:
-        r = requests.get("https://hq.sinajs.cn/list=gds_AUTD", headers=headers, timeout=TIMEOUT, verify=CA)
-        r.encoding = "gbk"
-        p = r.text.split('"')[1].split(",")
-        price = float(p[0])
-        if price > 0:
-            meta = {"prev": float(p[3]), "high": float(p[4]), "low": float(p[5]), "date": p[12]}
-            return price, "Au(T+D)", meta
-    except Exception:
-        pass
     try:
         r1 = requests.get("https://hq.sinajs.cn/list=hf_XAU", headers=headers, timeout=TIMEOUT, verify=CA)
         r1.encoding = "gbk"
         p1 = r1.text.split('"')[1].split(",")
-        xau = float(p1[0])
+        xau, prev_xau, hi, lo = float(p1[0]), float(p1[7]), float(p1[4]), float(p1[5])
         r2 = requests.get("https://hq.sinajs.cn/list=fx_susdcny", headers=headers, timeout=TIMEOUT, verify=CA)
         r2.encoding = "gbk"
-        usdcny = float(r2.text.split('"')[1].split(",")[9])
-        price = round(xau * usdcny / 31.1035, 2)
-        if price > 0:
-            meta = {"prev": round(float(p1[1]) * usdcny / 31.1035, 2),
-                    "high": round(float(p1[4]) * usdcny / 31.1035, 2),
-                    "low": round(float(p1[5]) * usdcny / 31.1035, 2),
-                    "date": p1[12]}
-            return price, "伦敦金折算", meta
+        fx = float(r2.text.split('"')[1].split(",")[1])  # 买价; 旧版误取[9](文字字段)导致备源从未生效
+        if xau <= 0 or fx <= 0:
+            return None, None
+        OZ = 31.1035
+        meta = {"prev": round(prev_xau * fx / OZ, 2), "high": round(hi * fx / OZ, 2),
+                "low": round(lo * fx / OZ, 2), "date": p1[12]}
+        return round(xau * fx / OZ, 2), meta
     except Exception:
-        pass
+        return None, None
+
+def get_gold_price(td_open=True, st=None):
+    """获取金价。返回 (最新价, 来源, meta)。
+    T+D撮合中→用Au(T+D); 非撮合(午休/收盘后/夜盘前/周一早)→用伦敦金折算+内盘溢价修正。"""
+    headers = {"Referer": "https://finance.sina.com.cn"}
+    if td_open:
+        try:
+            r = requests.get("https://hq.sinajs.cn/list=gds_AUTD", headers=headers, timeout=TIMEOUT, verify=CA)
+            r.encoding = "gbk"
+            p = r.text.split('"')[1].split(",")
+            price = float(p[0])
+            if price > 0:
+                meta = {"prev": float(p[7]), "high": float(p[4]), "low": float(p[5]), "date": p[12]}
+                if st is not None:  # 顺势更新内盘溢价(T+D - 伦敦金折算), 供非撮合时段校正
+                    try:
+                        conv, _ = get_spot_conv()
+                        if conv:
+                            prem = price - conv
+                            if -8 <= prem <= 15:
+                                old = st.get("premium")
+                                st["premium"] = round(prem if old is None else 0.7 * old + 0.3 * prem, 2)
+                    except Exception:
+                        pass
+                return price, "Au(T+D)", meta
+        except Exception:
+            pass
+    conv, meta = get_spot_conv()
+    if conv:
+        prem = (st or {}).get("premium")
+        if prem is None and st is not None:
+            # 首次无溢价记录: 用 T+D 最后价反推(非撮合时段该价仍是最近成交价)
+            try:
+                r = requests.get("https://hq.sinajs.cn/list=gds_AUTD", headers=headers, timeout=TIMEOUT, verify=CA)
+                r.encoding = "gbk"
+                last = float(r.text.split('"')[1].split(",")[0])
+                if last > 0 and -8 <= last - conv <= 15:
+                    prem = last - conv
+                    st["premium"] = round(prem, 2)
+            except Exception:
+                pass
+        if prem is None:          # 兜底: 内盘对伦敦金长期溢价约3元/克, 避免价格明显失真
+            prem = 3.0
+            if st is not None:
+                st["premium"] = prem
+        prem = float(prem)
+        return round(conv + prem, 2), f"伦敦金折算(含内盘溢价{prem:+.1f})", meta
     return None, None, None
 
 def push_wechat(title, desp):
@@ -328,29 +363,58 @@ def month_status(st):
     return (f"📅 本月机会账：{n}笔，机会价值约 {total:.0f} 元 / 目标 {MONTH_TARGET:.0f}"
             f"（{pct:.0f}%）。此为理论机会，非实际成交收益。")
 
-def fetch_klines_5m():
-    """拉取沪金主力5分钟线, 用于回放监测中断期间的价格轨迹"""
-    url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/"
-           "InnerFuturesNewService.getFewMinLine?symbol=AU0&type=5")
+def fetch_klines(mode="td", premium=0.0):
+    """回放用分钟线。mode=td→沪金主力5分钟线; mode=spot→伦敦金1分钟线(折算元/克)。
+    统一返回 [(dt, high, low, close)]，单位元/克。"""
     try:
+        if mode == "td":
+            url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/"
+                   "InnerFuturesNewService.getFewMinLine?symbol=AU0&type=5")
+            r = requests.get(url, headers={"Referer": "https://finance.sina.com.cn",
+                                           "User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT, verify=CA)
+            txt = r.text
+            i, j = txt.find("["), txt.rfind("]")
+            if i < 0 or j < 0:
+                return []
+            out = []
+            for k in json.loads(txt[i:j + 1]):
+                try:
+                    out.append((datetime.datetime.strptime(k["d"], "%Y-%m-%d %H:%M:%S"),
+                                float(k["h"]), float(k["l"]), float(k["c"])))
+                except Exception:
+                    continue
+            return out
+        # ---- 伦敦金 ----
+        url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/"
+               "GlobalFuturesService.getGlobalFuturesMinLine?symbol=XAU")
         r = requests.get(url, headers={"Referer": "https://finance.sina.com.cn",
                                        "User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT, verify=CA)
         txt = r.text
         i, j = txt.find("["), txt.rfind("]")
         if i < 0 or j < 0:
             return []
+        conv, _ = get_spot_conv()
+        fx = None
+        try:
+            rr = requests.get("https://hq.sinajs.cn/list=fx_susdcny",
+                              headers={"Referer": "https://finance.sina.com.cn"}, timeout=TIMEOUT, verify=CA)
+            rr.encoding = "gbk"
+            fx = float(rr.text.split('"')[1].split(",")[1])
+        except Exception:
+            return []
         out = []
-        for k in json.loads(txt[i:j + 1]):
+        for row in json.loads(txt[i:j + 1]):
             try:
-                out.append((datetime.datetime.strptime(k["d"], "%Y-%m-%d %H:%M:%S"),
-                            float(k["h"]), float(k["l"]), float(k["c"])))
+                dt = datetime.datetime.strptime(row[5], "%Y-%m-%d %H:%M:%S")
+                p = round(float(row[1]) * fx / 31.1035 + premium, 2)
+                out.append((dt, p, p, p))
             except Exception:
                 continue
         return out
     except Exception:
         return []
 
-def blind_spot_report(st, eff, low, is_day, in_quiet, price, now):
+def blind_spot_report(st, eff, low, is_day, in_quiet, price, now, td_open=True):
     """补报: 上次运行至今的盲区里是否出现过"该报未报"的触发点。返回(标题,正文)或None。"""
     last = st.get("last_run")
     if not last:
@@ -363,7 +427,8 @@ def blind_spot_report(st, eff, low, is_day, in_quiet, price, now):
     max_gap = 60 if in_quiet else 10 * 60  # 深夜只补最近断线(不翻半天前的旧机会); 白天最多回看10小时
     if gap_min < 8 or gap_min > max_gap:
         return None  # 正常间隔不补报; 过旧状态不翻旧账
-    ks = fetch_klines_5m()
+    prem = float(st.get("premium") or 0.0)
+    ks = fetch_klines("td" if td_open else "spot", prem)
     if not ks:
         return None
     events = []
@@ -398,19 +463,35 @@ def blind_spot_report(st, eff, low, is_day, in_quiet, price, now):
             f"现在 `{now.strftime('%H:%M')}`，共 **{mins} 分钟**未检查（沙箱休眠/云端限流）。\n\n"
             "**期间该报未报的触发点（已过时，仅告知，不必追）：**\n\n" + "\n\n".join(f"- {d}" for d in uniq) +
             f"\n\n---\n\n期间区间 {lo_all:g} ~ {hi_all:g}，当前 {price:g} 元/克。\n\n"
-            "> 补报数据取沪金主力5分钟线，与 Au(T+D) 价差约 0.1~0.3 元/克，仅用于判断触没触及档位。")
+            + ("> 补报数据取沪金主力5分钟线，与 Au(T+D) 价差约 0.1~0.3 元/克，仅用于判断触没触及档位。"
+               if td_open else
+               f"> 补报取伦敦金折算（含内盘溢价{prem:+.1f}元/克），与 Au(T+D) 可能有零星价差，仅用于判断触没触及档位。"))
     return title, desp
 
-# 休市窗口: 周六 02:30 收盘 → 周一 09:00 开盘。周一至周五全天保持监测(不因日内无成交而停)
+# 监测窗口按国际盘(伦敦金/COMEX): 周一 06:00 开盘 → 周六 06:00 收盘(北京时间, 冬令时口径, 含覆盖)
+# 国内 T+D 撮合时段见 td_trading(); 窗口内非撮合时段自动切伦敦金折算, 保证国际异动也能抓到
 def market_open(dt):
     wd, t = dt.weekday(), dt.hour * 60 + dt.minute
-    if wd == 6:            # 周日全天休市
+    if wd == 6:            # 周日: 国际盘全休
         return False
-    if wd == 5:            # 周六: 02:30 前(周五夜盘尾)仍在, 之后休市
+    if wd == 5:            # 周六: 06:00 前仍在(周五夜盘延续), 之后休
+        return t < 360
+    if wd == 0:            # 周一: 06:00 前休(国际盘周一早6点开)
+        return t >= 360
+    return True            # 周二~周五全天
+
+def td_trading(dt):
+    """国内 Au(T+D) 撮合时段: 9:00-11:30 / 13:30-15:30 / 20:00-次日2:30(周六2:30止)"""
+    wd, t = dt.weekday(), dt.hour * 60 + dt.minute
+    if wd == 6:
+        return False
+    if wd == 5:
         return t < 150
-    if wd == 0:            # 周一: 09:00 前休市(周日晚无夜盘)
-        return t >= 540
-    return True            # 周二~周五全天监测
+    if wd == 0:
+        return t >= 540 and ((540 <= t < 690) or (810 <= t < 930) or t >= 1200)
+    if t < 150:
+        return True        # 前一日夜盘延续
+    return (540 <= t < 690) or (810 <= t < 930) or t >= 1200
 
 def main():
     test = "--test" in sys.argv
@@ -435,7 +516,8 @@ def main():
         return
 
 
-    price, source, meta = get_gold_price()
+    td_open = td_trading(now)   # T+D撮合中→内盘价; 否则(午休/收盘后/夜盘前/周一早)→伦敦金折算
+    price, source, meta = get_gold_price(td_open, st0)
     if price is None:
         log("SILENT (price unavailable)")
         return
@@ -456,7 +538,7 @@ def main():
 
     # ---- 盲区补报: 上次监测至今, 期间若有该报未报的触发点, 补发一条(解决休眠/限流漏报) ----
     try:
-        rep = blind_spot_report(st, eff, low, is_day, in_quiet, price, now)
+        rep = blind_spot_report(st, eff, low, is_day, in_quiet, price, now, td_open)
         if rep:
             ok2 = push_wechat(*rep)
             log(f"GAP-BACKFILL gap_price={price} push={'OK' if ok2 else 'FAILED'} :: {rep[0]}")

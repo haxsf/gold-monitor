@@ -42,8 +42,13 @@ RESET_GAP = 3.0  # 档位提醒重置的幅度
 
 def log(msg):
     ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(f"[{ts}] {msg}\n")
+    line = f"[{ts}] {msg}\n"
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception:
+        pass
+    print(line, end="", flush=True)  # 同步到stdout(GitHub Actions日志可查)
 
 def load_state():
     try:
@@ -279,6 +284,79 @@ def month_status(st):
     return (f"📅 本月机会账：{n}笔，机会价值约 {total:.0f} 元 / 目标 {MONTH_TARGET:.0f}"
             f"（{pct:.0f}%）。此为理论机会，非实际成交收益。")
 
+def fetch_klines_5m():
+    """拉取沪金主力5分钟线, 用于回放监测中断期间的价格轨迹"""
+    url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/"
+           "InnerFuturesNewService.getFewMinLine?symbol=AU0&type=5")
+    try:
+        r = requests.get(url, headers={"Referer": "https://finance.sina.com.cn",
+                                       "User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT, verify=CA)
+        txt = r.text
+        i, j = txt.find("["), txt.rfind("]")
+        if i < 0 or j < 0:
+            return []
+        out = []
+        for k in json.loads(txt[i:j + 1]):
+            try:
+                out.append((datetime.datetime.strptime(k["d"], "%Y-%m-%d %H:%M:%S"),
+                            float(k["h"]), float(k["l"]), float(k["c"])))
+            except Exception:
+                continue
+        return out
+    except Exception:
+        return []
+
+def blind_spot_report(st, eff, low, is_day, in_quiet, price, now):
+    """补报: 上次运行至今的盲区里是否出现过"该报未报"的触发点。返回(标题,正文)或None。"""
+    last = st.get("last_run")
+    if not last:
+        return None  # 首次运行不补报(避免把一整天翻出来)
+    try:
+        last_dt = datetime.datetime.fromisoformat(last)
+    except Exception:
+        return None
+    gap_min = (now - last_dt).total_seconds() / 60
+    max_gap = 60 if in_quiet else 10 * 60  # 深夜只补最近断线(不翻半天前的旧机会); 白天最多回看10小时
+    if gap_min < 8 or gap_min > max_gap:
+        return None  # 正常间隔不补报; 过旧状态不翻旧账
+    ks = fetch_klines_5m()
+    if not ks:
+        return None
+    events = []
+    for dt, hi, lo, cl in ks:
+        if dt <= last_dt or dt > now:
+            continue
+        hm = dt.strftime("%H:%M")
+        if hi > eff["high"]:
+            events.append(("上限", f"{hm} 冲高{hi:g}, 破上限{eff['high']:g}(可卖出兑现)"))
+        if lo < low:
+            events.append(("下限", f"{hm} 探低{lo:g}, 破{('日间' if is_day else '晚间')}下限{low:g}(低位建仓机会)"))
+        for lvl in eff["tiers"]:
+            if lo <= lvl:
+                events.append((f"补仓{lvl:g}", f"{hm} 触及补仓档{lvl:g}(最低{lo:g})"))
+        if hi >= eff["tp"]:
+            events.append(("止盈", f"{hm} 触及止盈位{eff['tp']:g}(最高{hi:g})"))
+        if hi >= SHORT_TP:
+            events.append(("短线", f"{hm} 触及短线位{SHORT_TP:g}(最高{hi:g}, 可高抛)"))
+    if not events:
+        return None
+    seen, uniq = set(), []
+    for kind, desc in events:
+        if kind in seen:
+            continue
+        seen.add(kind)
+        uniq.append(desc)
+    hi_all = max((k[1] for k in ks if last_dt < k[0] <= now), default=price)
+    lo_all = min((k[2] for k in ks if last_dt < k[0] <= now), default=price)
+    mins = int(round(gap_min))
+    title = f"补报:监测中断{mins}分钟,{len(uniq)}个触发点"
+    desp = (f"**⚠️ 监测中断补报**\n\n上次监测 `{last_dt.strftime('%m-%d %H:%M')}` → "
+            f"现在 `{now.strftime('%H:%M')}`，共 **{mins} 分钟**未检查（沙箱休眠/云端限流）。\n\n"
+            "**期间该报未报的触发点（已过时，仅告知，不必追）：**\n\n" + "\n\n".join(f"- {d}" for d in uniq) +
+            f"\n\n---\n\n期间区间 {lo_all:g} ~ {hi_all:g}，当前 {price:g} 元/克。\n\n"
+            "> 补报数据取沪金主力5分钟线，与 Au(T+D) 价差约 0.1~0.3 元/克，仅用于判断触没触及档位。")
+    return title, desp
+
 def main():
     test = "--test" in sys.argv
     now = datetime.datetime.now()
@@ -309,6 +387,15 @@ def main():
     if in_quiet:
         notice = None  # 区间调整属配置类信息, 深夜不推送
     low = eff["low_day"] if is_day else eff["low_night"]
+
+    # ---- 盲区补报: 上次监测至今, 期间若有该报未报的触发点, 补发一条(解决休眠/限流漏报) ----
+    try:
+        rep = blind_spot_report(st, eff, low, is_day, in_quiet, price, now)
+        if rep:
+            ok2 = push_wechat(*rep)
+            log(f"GAP-BACKFILL gap_price={price} push={'OK' if ok2 else 'FAILED'} :: {rep[0]}")
+    except Exception:
+        log("GAP-BACKFILL-ERR " + traceback.format_exc().replace("\n", " | "))
 
     # 区间档位变化时, 重置档位/止盈的"已提醒"状态(在新档位重新生效)
     if st.get("tiers_cfg") != eff["tiers"]:
@@ -413,6 +500,7 @@ def main():
     st["swing"] = swing
 
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
+    st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)
 
     # ---- 阈值判断(使用自适应后的区间) ----

@@ -401,17 +401,16 @@ def blind_spot_report(st, eff, low, is_day, in_quiet, price, now):
             "> 补报数据取沪金主力5分钟线，与 Au(T+D) 价差约 0.1~0.3 元/克，仅用于判断触没触及档位。")
     return title, desp
 
-# 交易时段(Au(T+D)): 周一至周五 9:00-11:30 / 13:30-15:30 / 20:00-次日2:30
-# 周六 2:30 收盘 → 周一 9:00 开盘, 期间休市约54.5小时
+# 休市窗口: 周六 02:30 收盘 → 周一 09:00 开盘。周一至周五全天保持监测(不因日内无成交而停)
 def market_open(dt):
     wd, t = dt.weekday(), dt.hour * 60 + dt.minute
-    if wd == 6:                      # 周日: 全天休市(周日晚无夜盘)
+    if wd == 6:            # 周日全天休市
         return False
-    if t < 150:                      # 00:00-02:30 属前一日夜盘; 唯周一凌晨例外(前夜是周日)
-        return wd != 0
-    if wd == 5:                      # 周六 02:30 后 → 休市
-        return False
-    return (540 <= t < 690) or (810 <= t < 930) or t >= 1200   # 9:00-11:30 / 13:30-15:30 / 20:00-24:00
+    if wd == 5:            # 周六: 02:30 前(周五夜盘尾)仍在, 之后休市
+        return t < 150
+    if wd == 0:            # 周一: 09:00 前休市(周日晚无夜盘)
+        return t >= 540
+    return True            # 周二~周五全天监测
 
 def main():
     test = "--test" in sys.argv
@@ -619,7 +618,12 @@ def main():
             title = f"金价策略提醒:{kind}"
         desp = (f"**当前金价:** {price:g} 元/克（{source}）\n\n**时间:** {now.strftime('%H:%M')}\n\n") + tail
     else:
-        log(f"SILENT ({period}) price={price} source={source}")
+        # 全天监测后价格常长时间不动(T+D未成交), 价格未变则不重复刷日志, 每小时留一条心跳
+        prev = st.get("_silent_price")
+        if prev is None or abs(price - float(prev)) >= 0.01 or now.minute < 3:
+            log(f"SILENT ({period}) price={price} source={source}")
+        st["_silent_price"] = price
+        save_state(st)
         return
 
     save_state(st)  # 保存越限分支可能新增的月度账本记录

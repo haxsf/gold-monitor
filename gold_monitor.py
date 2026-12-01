@@ -26,12 +26,12 @@ SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费�
 PULLBACK_PCT = 1.0  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
-HOLDINGS = 231.0944    # 底仓166.4949克 + 11-30夜盘774补仓64.5995克(5万)
-COST_BASIS = 779.71    # 新均价(含11-30补仓买入手续费)
+HOLDINGS = 0.0         # 12-01约780已全部出清, 转空仓持币
+COST_BASIS = 779.71    # 已平仓的历史成本(仅留档)
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
-BREAKEVEN = 782.61     # 保本价(新均价+卖出手续费2.9)
-SPECIAL_CASH = 0.0     # 专项资金已于11-30夜盘774全部补仓
-BUY_TIERS = []         # 弹药已用完, 补仓档停用; 若后续追加资金再启用
+BREAKEVEN = 782.61     # 已平仓的历史保本价(仅留档)
+SPECIAL_CASH = 179583.0  # 出清净回款, 等待重新建仓
+BUY_TIERS = [762.0, 752.0]  # 空仓重新建仓档: 跌破提醒可分批买入(2万/3万)
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -361,8 +361,12 @@ def month_status(st):
     total = sum(m.get("ops", {}).values())
     n = len(m.get("ops", {}))
     pct = min(100.0, total / MONTH_TARGET * 100)
-    return (f"📅 本月机会账：{n}笔，机会价值约 {total:.0f} 元 / 目标 {MONTH_TARGET:.0f}"
-            f"（{pct:.0f}%）。此为理论机会，非实际成交收益。")
+    txt = (f"📅 本月机会账：{n}笔，机会价值约 {total:.0f} 元 / 目标 {MONTH_TARGET:.0f}"
+           f"（{pct:.0f}%）。此为理论机会，非实际成交收益。")
+    if "realized" in m:
+        r = m["realized"]
+        txt += f"\n\n💼 本月实际盈亏：{r:+.0f} 元（真实成交）。"
+    return txt
 
 def fetch_klines(mode="td", premium=0.0):
     """回放用分钟线。mode=td→沪金主力5分钟线; mode=spot→伦敦金1分钟线(折算元/克)。
@@ -574,36 +578,39 @@ def main():
             tiers[key] = False
             changed = True
 
-    # ---- 利润保护: ①冲高后跌破保本价→利润回吐提醒; ②高位回落>=1%→出仓提醒(操作类,深夜也发) ----
-    closes_hi = max((c["c"] for c in st.get("closes", [])[-5:]), default=price)
-    day_hi = meta["high"] if meta else price
-    recent_high = max(day_hi, closes_hi)
-    pb = st.get("pullback", {})
-    if recent_high > pb.get("high", 0):
-        pb = {"high": recent_high, "done": False, "be_done": False}  # 创新高 → 全部重新武装
-    drop_pct = (pb["high"] - price) / pb["high"] * 100 if pb.get("high") else 0.0
+    # ---- 利润保护(仅持仓时生效; 空仓时这些"卖出提醒"无意义, 自动跳过) ----
+    if HOLDINGS > 0:
+        closes_hi = max((c["c"] for c in st.get("closes", [])[-5:]), default=price)
+        day_hi = meta["high"] if meta else price
+        recent_high = max(day_hi, closes_hi)
+        pb = st.get("pullback", {})
+        if recent_high > pb.get("high", 0):
+            pb = {"high": recent_high, "done": False, "be_done": False}  # 创新高 → 全部重新武装
+        drop_pct = (pb["high"] - price) / pb["high"] * 100 if pb.get("high") else 0.0
 
-    # ① 利润回吐: 曾冲上短线机会位785(有过浮盈机会), 现跌破保本价 → 提醒一次, 重新站上保本+3元才重置
-    if pb.get("high", 0) >= SHORT_TP and price < BREAKEVEN and not pb.get("be_done"):
-        extras.append(f"⚠️利润回吐: 曾冲高{pb['high']:g}, 现跌破保本价{BREAKEVEN:g}(现价{price:g}), "
-                      "浮盈归零转亏, 考虑减仓保本/等更低接回")
-        pb["be_done"] = True
-        changed = True
-    elif price > BREAKEVEN + RESET_GAP and pb.get("be_done"):
-        pb["be_done"] = False
-        changed = True
+        # ① 利润回吐: 曾冲上短线机会位, 现跌破保本价 → 提醒一次, 重新站上保本+3元才重置
+        if pb.get("high", 0) >= SHORT_TP and price < BREAKEVEN and not pb.get("be_done"):
+            extras.append(f"⚠️利润回吐: 曾冲高{pb['high']:g}, 现跌破保本价{BREAKEVEN:g}(现价{price:g}), "
+                          "浮盈归零转亏, 考虑减仓保本/等更低接回")
+            pb["be_done"] = True
+            changed = True
+        elif price > BREAKEVEN + RESET_GAP and pb.get("be_done"):
+            pb["be_done"] = False
+            changed = True
 
-    # ② 高位回落: 回落>=1%且仍在保本之上 → 出仓提醒(与①互斥, 避免没利润时还说止盈)
-    if drop_pct >= PULLBACK_PCT and not pb.get("done") and price >= BREAKEVEN:
-        extras.append(f"高位回落{drop_pct:.1f}%({pb['high']:g}→{price:g}), 可减仓/止盈")
-        gains.append(gain_estimate(price, "pullback"))
-        month_progress(st, price, "pullback", calc_est(price, "pullback"))
-        pb["done"] = True
-        changed = True
-    elif pb.get("done") and drop_pct < PULLBACK_PCT / 3:
-        pb["done"] = False
-        changed = True
-    st["pullback"] = pb
+        # ② 高位回落: 回落>=1%且仍在保本之上 → 出仓提醒(与①互斥, 避免没利润时还说止盈)
+        if drop_pct >= PULLBACK_PCT and not pb.get("done") and price >= BREAKEVEN:
+            extras.append(f"高位回落{drop_pct:.1f}%({pb['high']:g}→{price:g}), 可减仓/止盈")
+            gains.append(gain_estimate(price, "pullback"))
+            month_progress(st, price, "pullback", calc_est(price, "pullback"))
+            pb["done"] = True
+            changed = True
+        elif pb.get("done") and drop_pct < PULLBACK_PCT / 3:
+            pb["done"] = False
+            changed = True
+        st["pullback"] = pb
+    else:
+        st["pullback"] = {"high": 0, "done": False, "be_done": False}
 
     # ---- 止盈参考位: 升破即提醒一次, 回落3元以上重置 ----
     if price >= eff["tp"] and not tp_done:
@@ -617,8 +624,8 @@ def main():
         changed = True
 
     # ---- 短线机会位: 站上保本价之上的盈利区即提醒(升破一次, 回落3元重置) ----
-    stp_done = st.get("stp", False)
-    if price >= SHORT_TP and not stp_done:
+    stp_done = st.get("stp", False) and HOLDINGS > 0
+    if price >= SHORT_TP and HOLDINGS > 0 and not stp_done:
         extras.append(f"短线机会位{SHORT_TP:g}已到(保本{BREAKEVEN:g})。操作: 可部分卖出高抛, 等回落{SWING_SPREAD:g}元以上再接回")
         gains.append(gain_estimate(price, "sell"))
         month_progress(st, price, "sell", calc_est(price, "sell"))

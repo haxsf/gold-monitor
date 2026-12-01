@@ -5,7 +5,7 @@
 - 数据源: 新浪财经 上海黄金交易所 Au(T+D)（元/克），备源伦敦金折算
 - 日间(5:00~22:00): 金价 > 795 或 < 760 → 推微信(Server酱)
 - 晚间(22:00~次日5:00): 金价 > 795 或 < 750 → 推微信(Server酱)
-- 补仓档位: 跌破 762 / 752 → 推"补仓提醒"（每档只推一次，回升3元以上自动重置）
+- 建仓档位: 跌破 768 / 762 / 752 → 推"建仓提醒"含各档金额（每档只推一次，回升3元以上自动重置）
 - 止盈参考: 升破 803 → 推"止盈提醒"（只推一次，回落3元以上自动重置）
 - 未触发/获取失败: 静默退出, 不发任何消息
 用法: python3 gold_monitor.py [--test]   # --test 强制发送一条测试推送验证通道
@@ -31,7 +31,8 @@ COST_BASIS = 779.71    # 已平仓的历史成本(仅留档)
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
 BREAKEVEN = 782.61     # 已平仓的历史保本价(仅留档)
 SPECIAL_CASH = 179583.0  # 出清净回款, 等待重新建仓
-BUY_TIERS = [762.0, 752.0]  # 空仓重新建仓档: 跌破提醒可分批买入(2万/3万)
+BUY_TIERS = [768.0, 762.0, 752.0]  # 空仓建仓档: 768(12-01恐慌底768.03回踩位)/762/752
+TIER_CASH = {768.0: 60000.0, 762.0: 60000.0, 752.0: 60000.0}  # 各档金额(现金17.96万, 合计18万, 越低越值得重仓)
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -303,8 +304,9 @@ def compute_ranges(st):
 def calc_est(price, action):
     """返回本次机会的理论毛利数字(元)。卖出类以保本价测算。"""
     fee_rt = 2 * FEE_ONE_WAY  # 往返手续费约5.8元/克
-    if action in ("buy762", "buy752"):
-        amt, target = (20000.0, 795.0) if action == "buy762" else (30000.0, 795.0)
+    if action in ("buy768", "buy762", "buy752"):
+        amt = TIER_CASH[{"buy768": 768.0, "buy762": 762.0, "buy752": 752.0}[action]]
+        target = 795.0
         return max(0.0, (target - price - fee_rt) * amt / price)
     if action == "buyback":
         return max(0.0, (790.0 - price - fee_rt) * 30000.0 / price)
@@ -317,8 +319,9 @@ def gain_estimate(price, action):
     est = calc_est(price, action)
     fee_rt = 2 * FEE_ONE_WAY
     pct = est / MONTH_TARGET * 100
-    if action in ("buy762", "buy752"):
-        amt, target = (20000.0, 795.0) if action == "buy762" else (30000.0, 795.0)
+    if action in ("buy768", "buy762", "buy752"):
+        amt = TIER_CASH[{"buy768": 768.0, "buy762": 762.0, "buy752": 752.0}[action]]
+        target = 795.0
         grams = amt / price
         per_g = target - price - fee_rt
         if per_g > 0:
@@ -565,11 +568,13 @@ def main():
 
     # ---- 补仓档位: 跌破即提醒一次, 回升3元以上重置 ----
     extras = []
-    for lvl in eff["tiers"]:
+    tier_acts = ["buy768", "buy762", "buy752"]  # 与 BUY_TIERS 顺序一一对应
+    for i, lvl in enumerate(eff["tiers"]):
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):
-            extras.append(f"补仓档位{lvl:g}已触及, 可买入")
-            act = "buy762" if abs(lvl - 762.0) < 6 else "buy752"
+            amt = TIER_CASH[min(TIER_CASH, key=lambda b: abs(b - lvl))]
+            extras.append(f"建仓档{lvl:g}已触及, 建议买入约{amt/10000:g}万元")
+            act = tier_acts[i] if i < len(tier_acts) else "buy752"
             gains.append(gain_estimate(price, act))
             month_progress(st, price, act, calc_est(price, act))
             tiers[key] = True

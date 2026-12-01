@@ -21,18 +21,18 @@ LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
 BUY_TIERS = [762.0, 752.0]  # 补仓档位（先到先报，从高到低）
 TP_LEVEL = 803.0    # 止盈参考位
-SHORT_TP = 785.0    # 短线机会位(新保本782.61之上的利润区)
+SHORT_TP = 795.0    # 短线机会位(新保本791.70之上3元)
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
 PULLBACK_PCT = 1.0  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
-HOLDINGS = 0.0         # 12-01约780已全部出清, 转空仓持币
-COST_BASIS = 779.71    # 已平仓的历史成本(仅留档)
+HOLDINGS = 127.2427    # 12-01夜盘追10万@约785.9(成交价待确认)
+COST_BASIS = 788.80    # 含买入手续费
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
-BREAKEVEN = 782.61     # 已平仓的历史保本价(仅留档)
-SPECIAL_CASH = 179583.0  # 出清净回款, 等待重新建仓
-BUY_TIERS = [768.0, 762.0, 752.0]  # 空仓建仓档: 768(12-01恐慌底768.03回踩位)/762/752
-TIER_CASH = {768.0: 60000.0, 762.0: 60000.0, 752.0: 60000.0}  # 各档金额(现金17.96万, 合计18万, 越低越值得重仓)
+BREAKEVEN = 791.70     # 成本+卖出手续费
+SPECIAL_CASH = 79583  # 出清17.96万 - 追入10万后的剩余
+BUY_TIERS = [768.0, 762.0]  # 剩余资金仅够两档, 752档资金不足停用
+TIER_CASH = {768.0: 60000.0, 762.0: 19583}  # 追入后弹药缩水
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -304,8 +304,9 @@ def compute_ranges(st):
 def calc_est(price, action):
     """返回本次机会的理论毛利数字(元)。卖出类以保本价测算。"""
     fee_rt = 2 * FEE_ONE_WAY  # 往返手续费约5.8元/克
-    if action in ("buy768", "buy762", "buy752"):
-        amt = TIER_CASH[{"buy768": 768.0, "buy762": 762.0, "buy752": 752.0}[action]]
+    if action.startswith("buy") and action[3:].isdigit():
+        lvl = float(action[3:])
+        amt = TIER_CASH.get(lvl) or (min(TIER_CASH.values()) if TIER_CASH else 20000.0)
         target = 795.0
         return max(0.0, (target - price - fee_rt) * amt / price)
     if action == "buyback":
@@ -319,8 +320,9 @@ def gain_estimate(price, action):
     est = calc_est(price, action)
     fee_rt = 2 * FEE_ONE_WAY
     pct = est / MONTH_TARGET * 100
-    if action in ("buy768", "buy762", "buy752"):
-        amt = TIER_CASH[{"buy768": 768.0, "buy762": 762.0, "buy752": 752.0}[action]]
+    if action.startswith("buy") and action[3:].isdigit():
+        lvl = float(action[3:])
+        amt = TIER_CASH.get(lvl) or (min(TIER_CASH.values()) if TIER_CASH else 20000.0)
         target = 795.0
         grams = amt / price
         per_g = target - price - fee_rt
@@ -568,7 +570,7 @@ def main():
 
     # ---- 补仓档位: 跌破即提醒一次, 回升3元以上重置 ----
     extras = []
-    tier_acts = ["buy768", "buy762", "buy752"]  # 与 BUY_TIERS 顺序一一对应
+    tier_acts = ["buy768", "buy762"]  # 与 BUY_TIERS 顺序一一对应
     for i, lvl in enumerate(eff["tiers"]):
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):
@@ -673,9 +675,9 @@ def main():
         if price > eff["high"]:
             act = "highlimit"
         elif eff["tiers"] and price <= eff["tiers"][-1]:
-            act = "buy752"
+            act = "buy" + str(int(eff["tiers"][-1]))
         else:
-            act = "buy762"  # 弹药已尽(BUY_TIERS=[])时跌破下限仍提示低位机会
+            act = "buy" + str(int(eff["tiers"][0])) if eff["tiers"] else "buy762"  # 弹药已尽(BUY_TIERS=[])时跌破下限仍提示低位机会
         day_key = datetime.datetime.now().strftime("%m-%d") + "_" + act
         if day_key not in st.get("month", {}).get("ops", {}):
             month_progress(st, price, act, calc_est(price, act))

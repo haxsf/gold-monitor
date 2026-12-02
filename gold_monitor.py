@@ -5,7 +5,8 @@
 - 数据源: 新浪财经 上海黄金交易所 Au(T+D)（元/克），备源伦敦金折算
 - 越限提醒: 上下限不再写死, 按"此前5个交易日收盘区间±缓冲(约0.8%,至少3元)"随行情自适应;
   上限≈近期高点上方, 日间下限≈近期低点下方, 晚间下限另放宽10元(夜盘波动大), 区间漂移>=3元时推送新区间
-- 建仓档位: 跌破 768 → 推"建仓提醒"(全梭11.81万)（每档只推一次，回升3元以上自动重置）
+- 建仓档位: 跌破 774(接回3万) / 768(主力8万) / 762(深度4.81万) → 推"建仓提醒"含各档金额（每档只推一次，回升3元以上自动重置）
+- 右侧突破: 空仓时升破自适应止盈参考(当前约788.9) → 推"右侧突破确认"(机动2万追入, 跌破782止损)
 - 止盈参考: 升破行情自适应止盈位(近期高点+缓冲+5元) → 推"止盈提醒"（只推一次，回落3元以上自动重置）
 - 未触发/获取失败: 静默退出, 不发任何消息
 用法: python3 gold_monitor.py [--test]   # --test 强制发送一条测试推送验证通道
@@ -19,7 +20,7 @@ SENDKEY = os.environ.get("GOLD_SENDKEY", "SCT482805TemOddyb9es5f4OOyqrXF3q5u")
 HIGH_LIMIT = 795.0  # 统一上限
 LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
-BUY_TIERS = [768.0]  # 补仓档位（先到先报; 12-02 13:39 C方案: 768全梭11.81万, 752档取消）
+BUY_TIERS = [774.0, 768.0, 762.0]  # 12-02 21:30 v4方案三档(下方 SPECIAL_CASH/TIER_CASH 为正式定义, 此处供早期引用)
 TP_LEVEL = 803.0    # 止盈参考位
 SHORT_TP = 776.8    # 短线机会位(新保本773.80之上3元)
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
@@ -30,9 +31,9 @@ HOLDINGS = 0.0        # 12-02 12:17 全部78.12克@777清仓(短线位776.8兑�
 COST_BASIS = 770.90    # 上一仓成本(留档参考; 新仓建好后更新此值)
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
 BREAKEVEN = 773.80     # 上一仓保本价(留档; 空仓时卖出类提醒自动停用)
-SPECIAL_CASH = 118104  # 专用弹药11.81万(12-02 13:39定稿: 768全梭); 777清仓回款约6万为极端备用金
-BUY_TIERS = [768.0]    # 12-02 13:39 C方案: 仅一档, 768一把接11.81万; 752档取消
-TIER_CASH = {768.0: 118104.0}
+SPECIAL_CASH = 158104  # 专用弹药15.81万(12-02 21:30定稿v4): 774接3万 + 768接8万 + 762接4.81万
+BUY_TIERS = [774.0, 768.0, 762.0]  # 12-02 21:30 v4方案: 三档渐进建仓; 另有右侧机动2万(升破止盈参考788.9追入,跌破782止损,来自清仓回款)
+TIER_CASH = {774.0: 30000.0, 768.0: 80000.0, 762.0: 48104.0}
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -363,10 +364,10 @@ def gain_estimate(price, action):
         return "💰 收益测算：接回空间不足，谨慎。"
     if action in ("sell", "tp", "pullback", "highlimit"):
         per_g = price - FEE_ONE_WAY - COST_BASIS
-        if per_g > 0:
-            return (f"💰 收益测算：现价卖出166.5克(成本780.8)，每克净赚约{per_g:.1f}元，"
+        if per_g > 0 and HOLDINGS > 0:
+            return (f"💰 收益测算：现价卖出{HOLDINGS:.1f}克(成本{COST_BASIS:g})，每克净赚约{per_g:.1f}元，"
                     f"兑现毛利约{est:.0f}元（占月目标{pct:.0f}%）。")
-        return ""  # 低于保本非盈利机会, 不作为收益测算展示(提醒本身仍保留)
+        return ""  # 低于保本或空仓, 不作收益测算展示(提醒本身仍保留)
     return ""
 
 def month_progress(st, price, action, est):
@@ -514,7 +515,8 @@ def blind_spot_report(st, eff, low, is_day, in_quiet, price, now, td_open=True):
             continue
         hm = dt.strftime("%H:%M")
         if hi > eff["high"]:
-            events.append(("上限", f"{hm} 冲高{hi:g}, 破上限{eff['high']:g}(可卖出兑现)"))
+            if hi >= eff["high"] and HOLDINGS > 0:
+                events.append(("上限", f"{hm} 冲高{hi:g}, 破上限{eff['high']:g}(可卖出兑现)"))
         if lo < low:
             events.append(("下限", f"{hm} 探低{lo:g}, 破{('日间' if is_day else '晚间')}下限{low:g}(低位建仓机会)"))
         for lvl in eff["tiers"]:
@@ -646,7 +648,7 @@ def main():
 
     # ---- 补仓档位: 跌破即提醒一次, 回升3元以上重置 ----
     extras = []
-    tier_acts = ["buy768"]  # 与 BUY_TIERS 顺序一一对应
+    tier_acts = ["buy774", "buy768", "buy762"]  # 与 BUY_TIERS 顺序一一对应
     for i, lvl in enumerate(eff["tiers"]):
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):
@@ -698,9 +700,12 @@ def main():
     else:
         st["pullback"] = {"high": 0, "done": False, "be_done": False}
 
-    # ---- 止盈参考位: 升破即提醒一次, 回落3元以上重置 ----
+    # ---- 止盈参考位: 持仓时是卖点; 空仓时同一位置是"右侧突破确认"买点(机动2万) ----
     if price >= eff["tp"] and not tp_done:
-        extras.append(f"止盈参考位{eff['tp']:g}已升破")
+        if HOLDINGS > 0:
+            extras.append(f"止盈参考位{eff['tp']:g}已升破")
+        else:
+            extras.append(f"右侧突破确认: 已放量升破{eff['tp']:g}, 可用机动资金2万小仓追入(跌破782止损, 严格纪律)")
         gains.append(gain_estimate(price, "tp"))
         month_progress(st, price, "tp", calc_est(price, "tp"))
         tp_done = True
@@ -725,10 +730,10 @@ def main():
         stp_done = False
         changed = True
 
-    # ---- 波段低吸: 已有卖出参考价时, 回落 >= SWING_SPREAD → 接回提醒; 创新高则上调参考价重新武装 ----
+    # ---- 波段低吸: 12-02 21:30 v4方案起停用——接回功能由建仓档774(接回档3万)取代, 避免双报 ----
     swing = st.get("swing", {})
     sell_ref = swing.get("sell")
-    if sell_ref:
+    if False and sell_ref:  # 原逻辑保留备查
         if price > sell_ref + 0.5:
             swing["sell"], swing["bought"] = price, False
             changed = True
@@ -745,10 +750,12 @@ def main():
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)
 
-    # ---- 阈值判断(使用自适应后的区间) ----
+    # ---- 阈值判断(使用自适应后的区间); 空仓时"超上限"属卖出类噪音, 不推送 ----
     threshold_hit = price > eff["high"] or price < low
-    trig = (f"已超过上限 {eff['high']:g} 元/克" if price > eff["high"]
-            else (f"已跌破{period}下限 {low:g} 元/克" if price < low else None))
+    if price > eff["high"]:
+        trig = (f"已超过上限 {eff['high']:g} 元/克" if HOLDINGS > 0 else None)
+    else:
+        trig = (f"已跌破{period}下限 {low:g} 元/克" if price < low else None)
     # 越限本身也是机会: 超上限=卖出兑现, 跌破下限=低位建仓; 若该类机会上述已记过则不重复
     if threshold_hit:
         if price > eff["high"]:

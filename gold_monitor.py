@@ -591,7 +591,10 @@ def main():
         day_hi = meta["high"] if meta else price
         recent_high = max(day_hi, closes_hi)
         pb = st.get("pullback", {})
-        if recent_high > pb.get("high", 0):
+        if not pb.get("high"):
+            # 新仓位首次运行: 以当前价为基准, 不追认建仓前的历史高点(否则会误报"利润回吐")
+            pb = {"high": price, "done": False, "be_done": False}
+        elif recent_high > pb.get("high", 0):
             pb = {"high": recent_high, "done": False, "be_done": False}  # 创新高 → 全部重新武装
         drop_pct = (pb["high"] - price) / pb["high"] * 100 if pb.get("high") else 0.0
 

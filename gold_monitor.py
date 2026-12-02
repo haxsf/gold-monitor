@@ -784,7 +784,8 @@ def main():
     if plan_msg:
         tail += "\n\n---\n\n**🧭 方案校验:** " + plan_msg
 
-    if threshold_hit:
+    # 注意: 空仓时超上限 trig 置空(卖出类噪音), 此时不应推送——必须按 trig 判断而非 threshold_hit
+    if trig:
         title = f"金价提醒:{price:g}元/克 {trig}"
         desp = f"**当前金价:** {price:g} 元/克（{source}）\n\n**时间:** {now.strftime('%H:%M')}\n\n**触发:** {trig}"
         if extras:

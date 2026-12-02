@@ -235,13 +235,15 @@ def build_advisory(price, meta, st, quiet=False):
             notes["trend_dir"], notes["trend_cum"] = "", 0.0
 
     # 3) 盘中大变动: 自上次策略提醒后价格再变动 >= 1% → 再次提醒（不限次数）
+    #    空仓时大涨类不报(无仓可兑现, 且易勾起追高); 大跌类照报(接近买入区)
     big_msg = None
     lp = notes.get("last_price")
     if lp and lp > 0 and abs(price - lp) / lp * 100 >= 1.0:
         pct = (price - lp) / lp * 100
         notes["last_price"] = price
-        big_msg = (f"金价快速{'涨' if pct > 0 else '跌'}{abs(pct):.1f}%（{lp:g}→{price:g}）。"
-                   "操作：先观察30分钟再动；跌看补仓档，涨看上限/止盈。")
+        if pct < 0 or HOLDINGS > 0:
+            big_msg = (f"金价快速{'涨' if pct > 0 else '跌'}{abs(pct):.1f}%（{lp:g}→{price:g}）。"
+                       "操作：先观察30分钟再动；跌看补仓档，涨看上限/止盈。")
 
     if quiet:
         vol_msg = trend_msg = None  # 深夜: 波动/趋势属非紧急信息, 静默

@@ -3,10 +3,10 @@
 """
 金价监测脚本（每3分钟，触发才提醒，其余静默）
 - 数据源: 新浪财经 上海黄金交易所 Au(T+D)（元/克），备源伦敦金折算
-- 日间(5:00~22:00): 金价 > 795 或 < 760 → 推微信(Server酱)
-- 晚间(22:00~次日5:00): 金价 > 795 或 < 750 → 推微信(Server酱)
-- 建仓档位: 跌破 768 / 762 / 752 → 推"建仓提醒"含各档金额（每档只推一次，回升3元以上自动重置）
-- 止盈参考: 升破 803 → 推"止盈提醒"（只推一次，回落3元以上自动重置）
+- 越限提醒: 上下限不再写死, 按"此前5个交易日收盘区间±缓冲(约0.8%,至少3元)"随行情自适应;
+  上限≈近期高点上方, 日间下限≈近期低点下方, 晚间下限另放宽10元(夜盘波动大), 区间漂移>=3元时推送新区间
+- 建仓档位: 跌破 768 → 推"建仓提醒"(全梭11.81万)（每档只推一次，回升3元以上自动重置）
+- 止盈参考: 升破行情自适应止盈位(近期高点+缓冲+5元) → 推"止盈提醒"（只推一次，回落3元以上自动重置）
 - 未触发/获取失败: 静默退出, 不发任何消息
 用法: python3 gold_monitor.py [--test]   # --test 强制发送一条测试推送验证通道
 环境变量 GOLD_SENDKEY 可覆盖默认SendKey(GitHub Actions使用)
@@ -19,20 +19,20 @@ SENDKEY = os.environ.get("GOLD_SENDKEY", "SCT482805TemOddyb9es5f4OOyqrXF3q5u")
 HIGH_LIMIT = 795.0  # 统一上限
 LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
-BUY_TIERS = [762.0, 752.0]  # 补仓档位（先到先报，从高到低）
+BUY_TIERS = [768.0]  # 补仓档位（先到先报; 12-02 13:39 C方案: 768全梭11.81万, 752档取消）
 TP_LEVEL = 803.0    # 止盈参考位
 SHORT_TP = 776.8    # 短线机会位(新保本773.80之上3元)
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
 PULLBACK_PCT = 1.0  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
-HOLDINGS = 78.1250    # 12-02日盘768接第一档6万(成交价待确认)
-COST_BASIS = 770.90    # 含买入手续费
+HOLDINGS = 0.0        # 12-02 12:17 全部78.12克@777清仓(短线位776.8兑现, 毛利约+250); 空仓等待回踩
+COST_BASIS = 770.90    # 上一仓成本(留档参考; 新仓建好后更新此值)
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
-BREAKEVEN = 773.80     # 成本+卖出手续费
-SPECIAL_CASH = 118104  # 17.81万 - 768接6万
-BUY_TIERS = [762.0, 752.0]  # 剩余两档
-TIER_CASH = {762.0: 60000.0, 752.0: 58104.0}  # 剩余11.81万
+BREAKEVEN = 773.80     # 上一仓保本价(留档; 空仓时卖出类提醒自动停用)
+SPECIAL_CASH = 118104  # 专用弹药11.81万(12-02 13:39定稿: 768全梭); 777清仓回款约6万为极端备用金
+BUY_TIERS = [768.0]    # 12-02 13:39 C方案: 仅一档, 768一把接11.81万; 752档取消
+TIER_CASH = {768.0: 118104.0}
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -250,8 +250,24 @@ def build_advisory(price, meta, st, quiet=False):
         return "；".join(msgs)
     return None
 
-def compute_ranges(st):
-    """根据近3日趋势与平均振幅, 自适应调整监测区间。
+def dynamic_limits(st, price):
+    """12-02 13:37 改造: 越限上下限不再写死, 按实际行情自适应计算。
+    取此前5个交易日的收盘区间(不含今日实时价, 避免阈值随价格漂移), 外扩缓冲:
+    上限 = 近期高点 + max(3元, 0.8%); 下限 = 近期低点 - max(3元, 0.8%)。
+    区间窄于6元时人为放宽到±3元, 保证有基本宽度。历史不足2天回退静态默认。"""
+    closes = [c["c"] for c in st.get("closes", []) if c.get("c")]
+    prev_days = closes[:-1] if len(closes) > 1 else closes
+    if len(prev_days) >= 2:
+        buf = max(3.0, price * 0.008)
+        hi, lo = max(prev_days[-5:]), min(prev_days[-5:])
+        if hi - lo < 8:  # 参考日较少/区间窄时放宽, 避免越限线贴脸
+            mid = (hi + lo) / 2
+            hi, lo = mid + 4, mid - 4
+        return round(hi + buf, 1), round(lo - buf, 1)
+    return HIGH_LIMIT, LOW_DAY
+
+def compute_ranges(st, price):
+    """根据近3日趋势与平均振幅, 在行情自适应基线上微调监测区间。
     规则: 趋势上行→上限/止盈上移5元, 补仓档上移6元; 趋势下行→下限下移5元, 补仓档下移6元;
     近3日平均振幅>=2.5%(高波动)→上下限外扩5元, 补仓档再下移3元(等更好价格)。
     返回 (有效区间dict, 区间调整通知或None)。区间变化时通知会推送一次。"""
@@ -275,12 +291,13 @@ def compute_ranges(st):
     tier_shift = (-6.0 if trend == "down" else 6.0 if trend == "up" else 0.0) \
                  + (-3.0 if high_vol else 0.0)
 
+    base_high, base_low = dynamic_limits(st, price)
     eff = {
-        "high": HIGH_LIMIT + d_up + d_vol,
-        "low_day": LOW_DAY - d_down - d_vol,
-        "low_night": LOW_NIGHT - d_down - d_vol,
+        "high": round(base_high + d_up + d_vol, 1),
+        "low_day": round(base_low - d_down - d_vol, 1),
+        "low_night": round(base_low - 10.0 - d_down - d_vol, 1),
         "tiers": [round(t + tier_shift, 1) for t in BUY_TIERS],
-        "tp": TP_LEVEL + d_up,
+        "tp": round(base_high + 5.0 + d_up, 1),  # 止盈参考同步随行情走
     }
     regime = (trend or "flat") + ("+highvol" if high_vol else "")
 
@@ -298,6 +315,13 @@ def compute_ranges(st):
         notice = (f"监测区间已自适应调整（{'；'.join(reasons)}）。新区间: "
                   f"上限 {eff['high']:g}、日间下限 {eff['low_day']:g}、晚间下限 {eff['low_night']:g}、"
                   f"补仓档 {tiers_txt}、止盈参考 {eff['tp']:g}。")
+    # 行情自适应导致的区间漂移(>=3元)也要告知, 让用户知道"线"在哪里
+    lim_old = st.get("limits_last") or {}
+    if not notice and lim_old and (abs(eff["high"] - lim_old.get("high", eff["high"])) >= 3
+                                   or abs(eff["low_day"] - lim_old.get("low_day", eff["low_day"])) >= 3):
+        notice = (f"越限区间已随行情自动更新: 上限 {eff['high']:g}、日间下限 {eff['low_day']:g}、"
+                  f"晚间下限 {eff['low_night']:g}、止盈参考 {eff['tp']:g}。")
+    st["limits_last"] = {"high": eff["high"], "low_day": eff["low_day"]}
     st["regime"] = regime
     return eff, notice
 
@@ -372,6 +396,47 @@ def month_status(st):
         r = m["realized"]
         txt += f"\n\n💼 本月实际盈亏：{r:+.0f} 元（真实成交）。"
     return txt
+
+def current_plan():
+    """当前作战方案快照(12-02 12:09 定稿; 越限/止盈随行情自适应, 不进方案指纹)。"""
+    return {
+        "holdings": HOLDINGS, "cost": COST_BASIS, "breakeven": BREAKEVEN,
+        "tiers": {f"{k:g}": v for k, v in sorted(TIER_CASH.items(), reverse=True)},
+        "cash": SPECIAL_CASH, "short_tp": SHORT_TP,
+    }
+
+def verify_plan(st):
+    """每轮监测生成并校验作战方案(12-02 12:09 新增需求)。
+    ① 一致性校验: 补仓档位与资金映射一一对应; 弹药合计=专用资金; 档位应低于短线止盈位;
+    ② 变更检测: 方案指纹与上轮不同(手动调参/档位改动) → 记录新方案并返回变更通知(推送一次)。
+    返回 (通知文案或None, 是否发现不一致)。"""
+    plan = current_plan()
+    problems = []
+    if set(BUY_TIERS) != set(TIER_CASH.keys()):
+        problems.append(f"档位与资金映射不一致: BUY_TIERS={BUY_TIERS}, TIER_CASH={list(TIER_CASH.keys())}")
+    total = sum(TIER_CASH.values())
+    if abs(total - SPECIAL_CASH) > 1:
+        problems.append(f"弹药合计{total:.0f} ≠ 专用资金{SPECIAL_CASH:.0f}")
+    if SHORT_TP <= BREAKEVEN:
+        problems.append(f"短线止盈位{SHORT_TP:g}未高于保本价{BREAKEVEN:g}")
+    for lvl in BUY_TIERS:
+        if lvl >= SHORT_TP:
+            problems.append(f"补仓档{lvl:g}不低于短线位{SHORT_TP:g}, 逻辑异常")
+
+    prev = st.get("plan")
+    txt = None
+    if prev != plan:
+        tiers_txt = "、".join(f"{k}接{round(v/10000, 2):g}万" for k, v in plan["tiers"].items())
+        head = "方案已更新" if prev else "方案校验通过(首次登记)"
+        if problems:
+            head = "⚠️方案校验发现问题"
+        txt = (f"{head}：持仓{plan['holdings']:.2f}克@{plan['cost']:g}（保本{plan['breakeven']:g}）；"
+               f"剩余弹药{plan['cash']/10000:.2f}万：{tiers_txt}；"
+               f"短线止盈{plan['short_tp']:g}；越限/止盈参考随行情自适应。")
+        if problems:
+            txt += "问题: " + "；".join(problems)
+        st["plan"] = plan
+    return txt, bool(problems)
 
 def fetch_klines(mode="td", premium=0.0):
     """回放用分钟线。mode=td→沪金主力5分钟线; mode=spot→伦敦金1分钟线(折算元/克)。
@@ -453,9 +518,9 @@ def blind_spot_report(st, eff, low, is_day, in_quiet, price, now, td_open=True):
         for lvl in eff["tiers"]:
             if lo <= lvl:
                 events.append((f"补仓{lvl:g}", f"{hm} 触及补仓档{lvl:g}(最低{lo:g})"))
-        if hi >= eff["tp"]:
+        if hi >= eff["tp"] and HOLDINGS > 0:
             events.append(("止盈", f"{hm} 触及止盈位{eff['tp']:g}(最高{hi:g})"))
-        if hi >= SHORT_TP:
+        if hi >= SHORT_TP and HOLDINGS > 0:
             events.append(("短线", f"{hm} 触及短线位{SHORT_TP:g}(最高{hi:g}, 可高抛)"))
     if not events:
         return None
@@ -541,10 +606,19 @@ def main():
     advisory = build_advisory(price, meta, st, quiet=in_quiet)
 
     # ---- 区间自适应: 根据近3日趋势/振幅动态调整监测区间 ----
-    eff, notice = compute_ranges(st)
+    eff, notice = compute_ranges(st, price)
     if in_quiet:
         notice = None  # 区间调整属配置类信息, 深夜不推送
     low = eff["low_day"] if is_day else eff["low_night"]
+
+    # ---- 方案校验: 每轮生成并核对作战方案, 方案变更/不一致时推送 ----
+    try:
+        plan_msg, plan_bad = verify_plan(st)
+    except Exception:
+        plan_msg, plan_bad = None, False
+        log("PLAN-CHECK-ERR " + traceback.format_exc().replace("\n", " | "))
+    if plan_msg:
+        log(f"PLAN-CHECK {'BAD' if plan_bad else 'CHANGED'} :: {plan_msg[:80]}")
 
     # ---- 盲区补报: 上次监测至今, 期间若有该报未报的触发点, 补发一条(解决休眠/限流漏报) ----
     try:
@@ -570,13 +644,13 @@ def main():
 
     # ---- 补仓档位: 跌破即提醒一次, 回升3元以上重置 ----
     extras = []
-    tier_acts = ["buy762", "buy752"]  # 与 BUY_TIERS 顺序一一对应
+    tier_acts = ["buy768"]  # 与 BUY_TIERS 顺序一一对应
     for i, lvl in enumerate(eff["tiers"]):
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):
             amt = TIER_CASH[min(TIER_CASH, key=lambda b: abs(b - lvl))]
             extras.append(f"建仓档{lvl:g}已触及, 建议买入约{amt/10000:g}万元")
-            act = tier_acts[i] if i < len(tier_acts) else "buy752"
+            act = tier_acts[i] if i < len(tier_acts) else "buy768"
             gains.append(gain_estimate(price, act))
             month_progress(st, price, act, calc_est(price, act))
             tiers[key] = True
@@ -680,7 +754,7 @@ def main():
         elif eff["tiers"] and price <= eff["tiers"][-1]:
             act = "buy" + str(int(eff["tiers"][-1]))
         else:
-            act = "buy" + str(int(eff["tiers"][0])) if eff["tiers"] else "buy762"  # 弹药已尽(BUY_TIERS=[])时跌破下限仍提示低位机会
+            act = "buy" + str(int(eff["tiers"][0])) if eff["tiers"] else "buy768"  # 弹药已尽(BUY_TIERS=[])时跌破下限仍提示低位机会
         day_key = datetime.datetime.now().strftime("%m-%d") + "_" + act
         if day_key not in st.get("month", {}).get("ops", {}):
             month_progress(st, price, act, calc_est(price, act))
@@ -698,6 +772,8 @@ def main():
         tail += "\n\n---\n\n**📋 策略提示:** " + advisory
     if notice:
         tail += "\n\n---\n\n**📊 区间调整:** " + notice
+    if plan_msg:
+        tail += "\n\n---\n\n**🧭 方案校验:** " + plan_msg
 
     if threshold_hit:
         title = f"金价提醒:{price:g}元/克 {trig}"
@@ -710,8 +786,10 @@ def main():
         title = f"金价提醒:{extras[0]} 现价{price:g}"
         desp = (f"**当前金价:** {price:g} 元/克（{source}）\n\n**时间:** {now.strftime('%H:%M')}\n\n"
                 + "\n\n".join(f"**{e}**" for e in extras)) + tail
-    elif advisory or notice:
-        if notice and not advisory:
+    elif advisory or notice or plan_msg:
+        if plan_msg and not advisory and not notice:
+            title = "金价方案调整提醒" if plan_bad is False else "金价方案校验异常"
+        elif notice and not advisory:
             title = "金价区间调整提醒"
         elif advisory:
             if "振幅" in advisory:

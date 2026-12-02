@@ -21,18 +21,18 @@ LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
 BUY_TIERS = [762.0, 752.0]  # 补仓档位（先到先报，从高到低）
 TP_LEVEL = 803.0    # 止盈参考位
-SHORT_TP = 796.0    # 短线机会位(新保本792.80之上3元)
+SHORT_TP = 776.8    # 短线机会位(新保本773.80之上3元)
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
 PULLBACK_PCT = 1.0  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
-HOLDINGS = 0.0         # 12-01夜22:36约778全部赎回, 再转空仓
-COST_BASIS = 789.90    # 已平仓的历史成本(仅留档)
+HOLDINGS = 78.1250    # 12-02日盘768接第一档6万(成交价待确认)
+COST_BASIS = 770.90    # 含买入手续费
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
-BREAKEVEN = 792.80     # 已平仓的历史保本价(仅留档)
-SPECIAL_CASH = 178104.0  # 全部持币, 等待重新建仓
-BUY_TIERS = [768.0, 762.0, 752.0]  # 建仓档恢复三档
-TIER_CASH = {768.0: 60000.0, 762.0: 60000.0, 752.0: 60000.0}  # 现金17.8万, 三档各6万
+BREAKEVEN = 773.80     # 成本+卖出手续费
+SPECIAL_CASH = 118104  # 17.81万 - 768接6万
+BUY_TIERS = [762.0, 752.0]  # 剩余两档
+TIER_CASH = {762.0: 60000.0, 752.0: 58104.0}  # 剩余11.81万
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -570,7 +570,7 @@ def main():
 
     # ---- 补仓档位: 跌破即提醒一次, 回升3元以上重置 ----
     extras = []
-    tier_acts = ["buy768", "buy762"]  # 与 BUY_TIERS 顺序一一对应
+    tier_acts = ["buy762", "buy752"]  # 与 BUY_TIERS 顺序一一对应
     for i, lvl in enumerate(eff["tiers"]):
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):

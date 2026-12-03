@@ -127,12 +127,13 @@ async function monitor(env) {
   if (st.hbSlot !== slot) { st.hbSlot = slot; st.hb = t.hhmm; changed = true; }
 
   // 维护当日高低(首次初始化或创新高/新低才写KV, 每天仅几次写入), 供换日归档进近5日历史
+  // 注意: 夜盘时接口的high/low字段不更新(停留在白盘), 必须用实时价一并纳入追踪
   if (!st.dayHigh) {
-    st.dayHigh = q.high; st.dayLow = q.low; changed = true;
+    st.dayHigh = Math.max(q.high, price); st.dayLow = Math.min(q.low, price); changed = true;
   } else {
     const pH = st.dayHigh, pL = st.dayLow;
-    st.dayHigh = Math.max(pH, q.high);
-    st.dayLow = Math.min(pL, q.low);
+    st.dayHigh = Math.max(pH, q.high, price);
+    st.dayLow = Math.min(pL, q.low, price);
     if (st.dayHigh !== pH || st.dayLow !== pL) changed = true;
   }
 

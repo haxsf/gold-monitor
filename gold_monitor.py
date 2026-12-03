@@ -827,6 +827,17 @@ def main():
     today = now.strftime("%Y-%m-%d")
     if dhinfo.get("d") != today:
         dhinfo = {"d": today, "h": price}
+    try:  # 借用云端Worker(每分钟采样)的日内高点, 补本地3分钟采样漏掉的峰值
+        tok = open("/workspace/.cf_token").read().strip()
+        rr = requests.get(
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/state",
+            headers={"Authorization": "Bearer " + tok}, timeout=8, verify=CA)
+        if rr.status_code == 200:
+            wh = float(rr.json().get("dayHigh") or 0)
+            if wh > dhinfo["h"]:
+                dhinfo["h"] = wh
+    except Exception:
+        pass
     if price > dhinfo["h"]:
         dhinfo["h"] = price
     sp = st.get("scalp", {"done": False})

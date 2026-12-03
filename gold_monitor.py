@@ -22,16 +22,16 @@ LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
 BUY_TIERS = [774.0, 768.0, 762.0]  # 12-02 21:30 v4方案三档(下方 SPECIAL_CASH/TIER_CASH 为正式定义, 此处供早期引用)
 TP_LEVEL = 803.0    # 止盈参考位
-SHORT_TP = 776.8    # 短线机会位(新保本773.80之上3元)
+SHORT_TP = 798.8    # 短线减半位(新保本795.8之上3元)
 SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
 PULLBACK_PCT = 1.0  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
-HOLDINGS = 0.0        # 12-02 12:17 全部78.12克@777清仓(短线位776.8兑现, 毛利约+250); 空仓等待回踩
-COST_BASIS = 770.90    # 上一仓成本(留档参考; 新仓建好后更新此值)
+HOLDINGS = 50.633    # 12-03 14:45 右侧突破追高4万@790成交(机动4万已用完); 跌破782止损
+COST_BASIS = 792.90   # 790 + 买入手续费2.9
 FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
-BREAKEVEN = 773.80     # 上一仓保本价(留档; 空仓时卖出类提醒自动停用)
-SPECIAL_CASH = 120000  # 左侧三档合计12万(12-03 06:01定稿v8·终版): 774接3万/768接7万/762接2万; 另有右侧追高机动4万; 永久储备6万不预设任何用途
+BREAKEVEN = 795.80     # 成本792.9 + 卖出手续费2.9 (≈伦敦金3715)
+SPECIAL_CASH = 120000  # 左侧三档合计12万(12-03 06:01定稿v8·终版): 774接3万/768接7万/762接2万; 右侧机动4万已用于790追入; 永久储备6万不预设任何用途
 BUY_TIERS = [774.0, 768.0, 762.0]  # v8: 762减量至2万——趋势破位后的接飞刀风险有限化; 6万储备应对计划外行情(如极端崩跌), 任何情况下不动用
 TIER_CASH = {774.0: 30000.0, 768.0: 70000.0, 762.0: 20000.0}
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
@@ -687,6 +687,16 @@ def main():
             changed = True
 
         # ② 高位回落: 回落>=1%且仍在保本之上 → 出仓提醒(与①互斥, 避免没利润时还说止盈)
+        # ⓪ 硬止损(最高优先级): 跌破782无条件全出(12-03追高仓保命线)
+        STOP_LOSS = 782.0
+        if price < STOP_LOSS and not st.get("sl_done"):
+            extras.append(f"🚨止损触发: 跌破{STOP_LOSS:g}(现价{price:g}), 无条件卖出全部{HOLDINGS:.2f}克"
+                          "(追高仓保命线, 不许犹豫不执行)")
+            st["sl_done"] = True
+            changed = True
+        elif price >= STOP_LOSS + RESET_GAP and st.get("sl_done"):
+            st["sl_done"] = False
+            changed = True
         if drop_pct >= PULLBACK_PCT and not pb.get("done") and price >= BREAKEVEN:
             extras.append(f"高位回落{drop_pct:.1f}%({pb['high']:g}→{price:g}), 可减仓/止盈")
             gains.append(gain_estimate(price, "pullback"))
@@ -750,14 +760,22 @@ def main():
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)
 
-    # ---- 阈值判断(使用自适应后的区间); 空仓时"超上限"属卖出类噪音, 不推送 ----
-    threshold_hit = price > eff["high"] or price < low
-    if price > eff["high"]:
-        trig = (f"已超过上限 {eff['high']:g} 元/克" if HOLDINGS > 0 else None)
+    # ---- 阈值判断(使用自适应后的区间) ----
+    # 超上限仅在"现价>=保本价"(卖了有肉)时才有意义; 且越限推送一次性(回区间重置), 防每轮重推
+    lim_now = "high" if price > eff["high"] else ("low" if price < low else None)
+    if lim_now and lim_now == st.get("limit"):
+        trig = None  # 该越限状态已报过 → 静默
     else:
-        trig = (f"已跌破{period}下限 {low:g} 元/克" if price < low else None)
+        if price > eff["high"]:
+            trig = (f"已超过上限 {eff['high']:g} 元/克" if HOLDINGS > 0 and price >= BREAKEVEN else None)
+        else:
+            trig = (f"已跌破{period}下限 {low:g} 元/克" if price < low else None)
+        st["limit"] = lim_now if (lim_now and trig) else (None if not lim_now else st.get("limit"))
+        if not lim_now and st.get("limit"):
+            st["limit"] = None
+        changed = True
     # 越限本身也是机会: 超上限=卖出兑现, 跌破下限=低位建仓; 若该类机会上述已记过则不重复
-    if threshold_hit:
+    if lim_now:
         if price > eff["high"]:
             act = "highlimit"
         elif eff["tiers"] and price <= eff["tiers"][-1]:

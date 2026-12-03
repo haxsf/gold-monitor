@@ -1,0 +1,264 @@
+// 金价实时监测 Cloudflare Worker
+// 每分钟 Cron 触发一次，7×24 不休眠；状态存 KV 去重；推送 Server 酱到微信。
+// 判断规则与本地 gold_monitor.py 保持一致。
+
+const CFG = {
+  SCT: "SCT482805TemOddyb9es5f4OOyqrXF3q5u",
+  HIGH: 795,          // 越限上限(仅兜底默认; 实际按近5日行情自适应, 见 dynamicLimits)
+  LOW_DAY: 760,       // 日间下限(兜底默认)
+  LOW_NIGHT: 750,     // 晚间下限(兜底默认)
+  TIERS: [774, 768, 762],     // 建仓档 (12-02 21:30 v4: 774接回3万 / 768主力8万 / 762深度4.81万)
+  TIER_CASH: { 774: 30000, 768: 70000, 762: 20000 },
+  PLAN_FP: "v20261203-1448|持仓50.63克@790(右侧机动4万已用)|成本792.9保本795.8|短线减半798.8|止损782|左侧774接3万/768接7万/762接2万仍有效",
+  TP: 803,                    // 止盈参考
+  BREAKEVEN: 795.8,           // 保本价 (成本792.9+卖费2.9, ≈伦敦金3715)
+  SHORT_TP: 798.8,            // 短线减半位 (保本+3)
+  HOLDINGS: 50.633,           // 12-03 14:45 右侧追高4万@790成交, 跌破782止损
+  STOP_LOSS: 782,             // 追高仓硬止损(跌破无条件全出)
+  PULLBACK_PCT: 1.0,          // 高位回落阈值
+  RESET_GAP: 3.0,             // 状态重置价差
+};
+const OZ = 31.1035;
+const dec = new TextDecoder("utf-8"); // 数字字段为 ASCII，GBK 中文乱码不影响取价
+
+async function fetchText(url) {
+  const r = await fetch(url, {
+    headers: { "Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0" },
+  });
+  return dec.decode(await r.arrayBuffer());
+}
+function fields(txt) {
+  const i = txt.indexOf('"'), j = txt.lastIndexOf('"');
+  return i < 0 || j <= i ? null : txt.slice(i + 1, j).split(",");
+}
+function num(s) { const v = parseFloat(s); return isNaN(v) ? 0 : v; }
+
+// 伦敦金折算 (美元/盎司 -> 元/克)
+async function getConv() {
+  try {
+    const a = fields(await fetchText("https://hq.sinajs.cn/list=hf_XAU"));
+    const b = fields(await fetchText("https://hq.sinajs.cn/list=fx_susdcny"));
+    if (!a || !b) return null;
+    const xau = num(a[0]), fx = num(b[1]);
+    if (xau <= 0 || fx <= 0) return null;
+    return {
+      conv: xau * fx / OZ, prev: num(a[7]) * fx / OZ,
+      high: num(a[4]) * fx / OZ, low: num(a[5]) * fx / OZ,
+    };
+  } catch (e) { return null; }
+}
+
+// 取价：撮合时段用 Au(T+D)，非撮合用伦敦金折算+内盘溢价
+async function getPrice(st, tdOpen) {
+  const conv = await getConv();
+  if (tdOpen) {
+    try {
+      const p = fields(await fetchText("https://hq.sinajs.cn/list=gds_AUTD"));
+      const price = num(p[0]);
+      if (price > 0) {
+        if (conv) {
+          const d = price - conv.conv; // 内盘溢价
+          if (d >= -8 && d <= 15)
+            st.premium = st.premium == null ? Math.round(d * 100) / 100
+              : Math.round((0.7 * st.premium + 0.3 * d) * 100) / 100;
+        }
+        return { price, src: "Au(T+D)", prev: num(p[7]), high: num(p[4]), low: num(p[5]) };
+      }
+    } catch (e) { /* fallback */ }
+  }
+  if (conv) {
+    const prem = st.premium != null ? st.premium : 3.0;
+    return {
+      price: Math.round((conv.conv + prem) * 100) / 100, src: "伦敦金折算",
+      prev: Math.round((conv.prev + prem) * 100) / 100,
+      high: Math.round((conv.high + prem) * 100) / 100,
+      low: Math.round((conv.low + prem) * 100) / 100,
+    };
+  }
+  return null;
+}
+
+function bjParts() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  return {
+    wd: d.getUTCDay(), h: d.getUTCHours(), m: d.getUTCMinutes(),
+    hhmm: String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0"),
+    day: d.toISOString().slice(0, 10),
+  };
+}
+function marketOpen(t) {
+  const m = t.h * 60 + t.m;
+  if (t.wd === 0) return false;             // 周日全休
+  if (t.wd === 6) return m < 360;           // 周六 6:00 前
+  if (t.wd === 1) return m >= 360;          // 周一 6:00 后
+  return true;                              // 周二~周五全天
+}
+function tdOpen(t) {
+  const m = t.h * 60 + t.m;
+  if (t.wd === 0) return false;
+  if (t.wd === 6) return m < 150;
+  return (m >= 1200 || m < 150) || (m >= 540 && m < 690) || (m >= 810 && m < 930);
+}
+
+async function monitor(env) {
+  const KV = env.GOLD_STATE;
+  const t = bjParts();
+  if (!marketOpen(t)) return "CLOSED " + t.hhmm;
+
+  let st = {};
+  try { st = (await KV.get("state", "json")) || {}; } catch (e) {}
+  if (st.day !== t.day) { // 换日: 昨日高低归档进近5日历史, 重置提醒状态（保留 premium/方案指纹/历史区间）
+    const prem = st.premium, fp = st.planFp, hist = st.hist || [];
+    if (st.dayHigh) {
+      hist.push({ h: st.dayHigh, l: st.dayLow });
+      if (hist.length > 5) hist.shift();
+    }
+    st = { premium: prem, day: t.day, tiers: {}, pb: {}, planFp: fp, hist };
+  }
+  st.day = t.day;
+
+  const q = await getPrice(st, tdOpen(t));
+  if (!q || !(q.price > 0)) return "NO-PRICE";
+  const price = q.price;
+  let changed = false;
+
+  // 每30分钟写一次心跳(供流程复盘检查Worker存活), 每天48次KV写入, 不超免费额度
+  const slot = Math.floor(t.m / 30);
+  if (st.hbSlot !== slot) { st.hbSlot = slot; st.hb = t.hhmm; changed = true; }
+
+  // 维护当日高低(首次初始化或创新高/新低才写KV, 每天仅几次写入), 供换日归档进近5日历史
+  if (!st.dayHigh) {
+    st.dayHigh = q.high; st.dayLow = q.low; changed = true;
+  } else {
+    const pH = st.dayHigh, pL = st.dayLow;
+    st.dayHigh = Math.max(pH, q.high);
+    st.dayLow = Math.min(pL, q.low);
+    if (st.dayHigh !== pH || st.dayLow !== pL) changed = true;
+  }
+
+  // 越限/止盈随实际行情自适应(12-02 13:37): 此前5日高低区间 ± 缓冲(约0.8%, 至少3元); 晚间下限另放宽10元
+  let HIGH = CFG.HIGH, LOWD = CFG.LOW_DAY, LOWn = CFG.LOW_NIGHT, TP = CFG.TP;
+  const hist = st.hist || [];
+  if (hist.length >= 1) {
+    const buf = Math.max(3, price * 0.008);
+    const hi = Math.max(...hist.map(x => x.h)), lo = Math.min(...hist.map(x => x.l));
+    let h = hi + buf, l = lo - buf;
+    if (h - l < 8) { const mid = (h + l) / 2; h = mid + 4; l = mid - 4; }
+    HIGH = Math.round(h * 10) / 10;
+    LOWD = Math.round(l * 10) / 10;
+    LOWn = Math.round((l - 10) * 10) / 10;
+    TP = Math.round((h + 5) * 10) / 10;
+  }
+
+  const day = t.h >= 5 && t.h < 22;
+  const alerts = [];
+
+  // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
+  if (st.planFp !== CFG.PLAN_FP) {
+    st.planFp = CFG.PLAN_FP; changed = true;
+    alerts.push(`🧭方案已更新: 持仓50.63克@790(12-03右侧追高4万), 成本792.9保本795.8, 减半位798.8, 🚨止损782; 左侧774接3万/768接7万/762接2万仍有效`);
+  }
+
+  // 建仓档：跌破触发一次，回升 RESET_GAP 重置
+  const tiers = st.tiers || {};
+  for (const lvl of CFG.TIERS) {
+    const k = String(lvl);
+    if (price <= lvl && !tiers[k]) {
+      alerts.push(`建仓档${lvl}已触及,建议买入约${(CFG.TIER_CASH[lvl] / 10000)}万`);
+      tiers[k] = true; changed = true;
+    } else if (price > lvl + CFG.RESET_GAP && tiers[k]) { tiers[k] = false; changed = true; }
+  }
+  st.tiers = tiers;
+
+  // 越限（进入触发一次，回到区间重置，避免每分钟轰炸）
+  const low = day ? LOWD : LOWn;
+  let limit = null;
+  if (price > HIGH) limit = "high";
+  else if (price < low) limit = "low";
+  if (limit && st.limit !== limit) {
+    // 空仓时"超上限(可卖出兑现)"无意义, 不报; 下限低位机会两类都报
+    if (!(limit === "high" && CFG.HOLDINGS === 0)) {
+      alerts.push(limit === "high" ? `超上限${HIGH}(可卖出兑现)` : `跌破${day ? "日间" : "晚间"}下限${low}(低位机会)`);
+    }
+    st.limit = limit; changed = true;
+  } else if (!limit && st.limit) { st.limit = null; changed = true; }
+
+  // 止盈参考: 持仓时是卖点; 空仓时同一位置是"右侧突破确认"追高点(机动6万)
+  // v8修正: 空仓时右侧突破线固定789(与本地/方案一致); 持仓时止盈参考仍走自适应TP
+  const TPtrig = CFG.HOLDINGS > 0 ? TP : 789;
+  if (price >= TPtrig && !st.tp) {
+    alerts.push(CFG.HOLDINGS > 0 ? `止盈参考位${TP}已升破` : `右侧突破确认: 升破${TPtrig}, 追高机动4万可执行(跌破782无条件止损,严禁加码)`);
+    st.tp = true; changed = true;
+  }
+  else if (price < TPtrig - CFG.RESET_GAP && st.tp) { st.tp = false; changed = true; }
+
+  // 短线机会（仅持仓时）
+  if (CFG.HOLDINGS > 0 && price >= CFG.SHORT_TP && !st.stp) {
+    alerts.push(`短线机会位${CFG.SHORT_TP}已到(保本${CFG.BREAKEVEN}),可高抛`); st.stp = true; changed = true;
+  } else if (price < CFG.SHORT_TP - CFG.RESET_GAP && st.stp) { st.stp = false; changed = true; }
+
+  // 🚨硬止损(仅持仓时, 最高优先级): 跌破782无条件全出
+  if (CFG.HOLDINGS > 0 && price < CFG.STOP_LOSS && !st.sl) {
+    alerts.push(`🚨止损触发: 跌破${CFG.STOP_LOSS}, 无条件卖出全部${CFG.HOLDINGS}克(追高仓保命线, 不许犹豫)`); st.sl = true; changed = true;
+  } else if (price >= CFG.STOP_LOSS + CFG.RESET_GAP && st.sl) { st.sl = false; changed = true; }
+
+  // 利润回吐 + 高位回落（仅持仓时）
+  if (CFG.HOLDINGS > 0) {
+    const pb = st.pb || {};
+    const recentHigh = Math.max(q.high, pb.high || 0);
+    if (!pb.high || recentHigh > pb.high) { pb.high = recentHigh; pb.done = false; pb.beDone = false; changed = true; }
+    const drop = pb.high ? (pb.high - price) / pb.high * 100 : 0;
+    if (pb.high >= CFG.SHORT_TP && price < CFG.BREAKEVEN && !pb.beDone) {
+      alerts.push(`利润回吐:曾冲高${pb.high},现跌破保本${CFG.BREAKEVEN}`); pb.beDone = true; changed = true;
+    } else if (price > CFG.BREAKEVEN + CFG.RESET_GAP && pb.beDone) { pb.beDone = false; changed = true; }
+    if (drop >= CFG.PULLBACK_PCT && !pb.done && price >= CFG.BREAKEVEN) {
+      alerts.push(`高位回落${drop.toFixed(1)}%(${pb.high}→${price}),可减仓`); pb.done = true; changed = true;
+    } else if (pb.done && drop < CFG.PULLBACK_PCT / 3) { pb.done = false; changed = true; }
+    st.pb = pb;
+  }
+
+  // 盘中大变动（较昨收）
+  if (q.prev > 0) {
+    const chg = (price - q.prev) / q.prev * 100;
+    if (Math.abs(chg) >= 1 && !st.bigMove) {
+      // 空仓时大涨不报(易勾起追高, 无仓可兑现); 大跌或持仓时报
+      if (chg < 0 || CFG.HOLDINGS > 0) {
+        alerts.push(`盘中${chg > 0 ? "大涨" : "大跌"}${Math.abs(chg).toFixed(1)}%`);
+      }
+      st.bigMove = true; changed = true;
+    } else if (Math.abs(chg) < 0.5 && st.bigMove) { st.bigMove = false; changed = true; }
+  }
+
+  if (!st.cfonline) { // 首次上线: 推一条测试消息验证通道, 只发一次
+    st.cfonline = true; changed = true;
+    await KV.put("state", JSON.stringify(st));
+    try {
+      const b = new URLSearchParams();
+      b.set("title", "金价监测·云端上线");
+      b.set("desp", "**Cloudflare 云函数部署成功**\n\n每分钟监测一次，7×24 不休眠。\n\n当前金价: " + price + " 元/克\n\n> 此后触发任何规则会即时推送。");
+      await fetch("https://sctapi.ftqq.com/" + CFG.SCT + ".send", { method: "POST", body: b });
+      return "CF-ONLINE PUSH " + price;
+    } catch (e) { return "CF-ONLINE PUSH-FAIL " + e.message; }
+  }
+  if (changed) await KV.put("state", JSON.stringify(st));
+  if (!alerts.length) return "OK " + price + " " + t.hhmm;
+
+  const title = "金价提醒(云端):" + price + " " + alerts[0];
+  const desp = `**当前金价:** ${price} 元/克（${q.src}）\n\n**时间:** ${t.hhmm}（北京时间）\n\n**触发:** ${alerts.join("；")}\n\n**来源:** Cloudflare 云函数 7×24 实时监测\n\n> 云端与本地可能各有一次提醒，重复请忽略。`;
+  try {
+    const body = new URLSearchParams();
+    body.set("title", title); body.set("desp", desp);
+    await fetch("https://sctapi.ftqq.com/" + CFG.SCT + ".send", { method: "POST", body });
+    return "PUSH " + price + " " + alerts.join("/");
+  } catch (e) { return "PUSH-FAIL " + e.message; }
+}
+
+export default {
+  async scheduled(ctrl, env, ctx) { ctx.waitUntil(monitor(env).then(r => console.log(r))); },
+  async fetch(req, env, ctx) {
+    let r;
+    try { r = await monitor(env); }
+    catch (e) { r = "ERROR " + (e && e.stack || e); }
+    return new Response(r, { headers: { "content-type": "text/plain; charset=utf-8" } });
+  },
+};

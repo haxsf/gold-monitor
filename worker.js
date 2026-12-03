@@ -113,7 +113,8 @@ async function monitor(env) {
       hist.push({ h: st.dayHigh, l: st.dayLow });
       if (hist.length > 5) hist.shift();
     }
-    st = { premium: prem, day: t.day, tiers: {}, pb: {}, planFp: fp, hist };
+    // 换日重建: cfonline 必须保留, 否则每天凌晨都会重发"上线通知"烧掉免费推送额度
+    st = { premium: prem, day: t.day, tiers: {}, pb: {}, planFp: fp, hist, cfonline: st.cfonline };
   }
   st.day = t.day;
 

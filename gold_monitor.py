@@ -13,6 +13,15 @@
 环境变量 GOLD_SENDKEY 可覆盖默认SendKey(GitHub Actions使用)
 """
 import sys, os, json, datetime, traceback, base64
+import time as _time
+
+# 统一时区为北京时间: GitHub Actions 等服务器是UTC时钟, 不修正会导致推送时间差8小时、
+# 日盘/夜盘判断错乱、换日错位
+os.environ.setdefault("TZ", "Asia/Shanghai")
+try:
+    _time.tzset()
+except Exception:
+    pass
 import requests
 
 # ===== 配置 =====
@@ -181,9 +190,17 @@ def get_gold_price(td_open=True, st=None):
     return None, None, None
 
 def worker_alive(max_age=600):
-    """检查Cloudflare Worker心跳(KV state.hb, 5分钟一档)。
-    True=Worker在线 → 本地主告警静默(Worker每分钟已覆盖, 防双通道重复推送);
-    False=心跳超时/Worker挂了 → 本地接管推送; None=检查失败 → fail-open照常推送。"""
+    """检查Cloudflare Worker是否在线。
+    优先打公开探针端点(无需凭据, GitHub Actions等无token环境也能用);
+    失败再查KV心跳。True=在线→本地/Actions静默防重复推送; None=检查失败fail-open。"""
+    try:
+        r = requests.get("https://gold-monitor.haxsfgold.workers.dev/",
+                         timeout=8, verify=CA)
+        txt = (r.text or "").strip()
+        if r.status_code == 200 and txt.split()[0] in ("OK", "CLOSED", "NO-PRICE", "SKIP"):
+            return True
+    except Exception:
+        pass
     try:
         tok = open("/workspace/.cf_token").read().strip()
         r = requests.get(

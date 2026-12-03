@@ -836,7 +836,7 @@ def main():
         else:
             trig = f"已跌破{period}下限 {low:g} 元/克" if price < low else None
             if trig and HOLDINGS == 0:
-                trig += "；短平快参考：回落已到位，等5分钟K线企稳后可接≤2万（目标+7元卖、止损-3元，当日限2笔）"
+                trig += "；短平快参考：回落已到位，等5分钟K线企稳后可接≤3万（目标+7元卖、止损-3元，当日限2笔）"
         st["limit"] = lim_now if (lim_now and trig) else (None if not lim_now else st.get("limit"))
         if not lim_now and st.get("limit"):
             st["limit"] = None

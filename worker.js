@@ -136,6 +136,12 @@ async function monitor(env) {
     if (st.dayHigh !== pH || st.dayLow !== pL) changed = true;
   }
 
+  // 短平快回落提醒(空仓): 较日内高点回落>=7元一次性提醒, 重新逼近高点时重置; 不预测最低点, 只提示回落深度
+  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
+    alerts.push(`日内回落提醒: 较今日高点${st.dayHigh}已回落${(st.dayHigh - price).toFixed(1)}元, 回落深度够短平快接位(等5分钟K线企稳后接≤3万, 目标+7元卖、止损-3元)`);
+    st.scalpDone = true; changed = true;
+  } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
+
   // 越限/止盈随实际行情自适应(12-02 13:37): 此前5日高低区间 ± 缓冲(约0.8%, 至少3元); 晚间下限另放宽10元
   let HIGH = CFG.HIGH, LOWD = CFG.LOW_DAY, LOWn = CFG.LOW_NIGHT, TP = CFG.TP;
   const hist = st.hist || [];

@@ -821,6 +821,25 @@ def main():
             changed = True
     st["swing"] = swing
 
+    # ---- 短平快回落提醒(空仓): 较日内高点回落>=7元一次性提醒, 价格重新逼近高点时重置 ----
+    # 不是预测最低点: 只提示"回落深度已够", 企稳判断由用户按剧本执行
+    dhinfo = st.get("dhigh") or {}
+    today = now.strftime("%Y-%m-%d")
+    if dhinfo.get("d") != today:
+        dhinfo = {"d": today, "h": price}
+    if price > dhinfo["h"]:
+        dhinfo["h"] = price
+    sp = st.get("scalp", {"done": False})
+    if HOLDINGS == 0 and price <= dhinfo["h"] - 7 and not sp.get("done"):
+        extras.append(f"日内回落提醒: 较今日高点{dhinfo['h']:g}已回落{dhinfo['h'] - price:g}元, 回落深度够短平快接位"
+                      f"(等5分钟K线企稳后接≤3万, 目标+7元卖、止损-3元)")
+        sp["done"] = True
+        changed = True
+    elif price >= dhinfo["h"] - 1 and sp.get("done"):
+        sp["done"] = False
+        changed = True
+    st["dhigh"], st["scalp"] = dhinfo, sp
+
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)

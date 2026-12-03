@@ -24,15 +24,15 @@ LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
 BUY_TIERS = [774.0, 768.0, 762.0]  # 12-02 21:30 v4方案三档(下方 SPECIAL_CASH/TIER_CASH 为正式定义, 此处供早期引用)
 TP_LEVEL = 803.0    # 止盈参考位
-SHORT_TP = 798.8    # 短线减半位(新保本795.8之上3元)
-SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费约5.7元/克, 回落>=6元接回才有实际盈利
+SHORT_TP = 796.7    # 短线减半位(保本793.7之上3元, 空仓时不用)
+SWING_SPREAD = 4.5  # 波段往返最小价差(元/克): 银行报价已含费用, 往返成本≈2.8元/克, 回落>=4.5元接回即有净利
 PULLBACK_PCT = 0.8  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
 HOLDINGS = 0.0        # 12-03 18:13 全部50.5759克清仓; 银行成交: 买入净价790.89/卖出净价795.53, 单笔+234.67(银行官方)
 COST_BASIS = 790.89   # 银行成交净价(12-03买入4万成交39999.97/50.5759g), 非报价+估算费
-FEE_ONE_WAY = 2.9      # 单边手续费+价差(元/克), 往返约5.8; 银行双边实时价差约2.8
-BREAKEVEN = 793.80     # 成本790.89 + 卖出手续费2.9
+FEE_ONE_WAY = 1.4      # 单边成本(元/克): 银行报价已含手续费与价差(页脚明示), 全部成本=双边价差≈2.8, 单边≈1.4
+BREAKEVEN = 793.70     # 成本790.89 + 往返价差2.8
 SPECIAL_CASH = 140000  # 左侧三档合计14万(12-03 15:01定稿v9中性偏激进): 774接3万/768接9万/762接2万; 右侧机动4万已用于790追入; 永久储备4万不预设任何用途
 BUY_TIERS = [774.0, 768.0, 762.0]  # v8: 762减量至2万——趋势破位后的接飞刀风险有限化; 6万储备应对计划外行情(如极端崩跌), 任何情况下不动用
 TIER_CASH = {774.0: 30000.0, 768.0: 90000.0, 762.0: 20000.0}
@@ -394,7 +394,7 @@ def compute_ranges(st, price):
 
 def calc_est(price, action):
     """返回本次机会的理论毛利数字(元)。卖出类以保本价测算。"""
-    fee_rt = 2 * FEE_ONE_WAY  # 往返手续费约5.8元/克
+    fee_rt = 2 * FEE_ONE_WAY  # 往返总成本≈2.8元/克(报价已含费用, 双边价差)
     if action.startswith("buy") and action[3:].isdigit():
         lvl = float(action[3:])
         amt = TIER_CASH.get(lvl) or (min(TIER_CASH.values()) if TIER_CASH else 20000.0)
@@ -814,7 +814,7 @@ def main():
             changed = True
         elif sell_ref - price >= SWING_SPREAD and not swing.get("bought"):
             extras.append(f"波段接回提醒: 较卖出参考价{sell_ref:g}已低{sell_ref-price:g}元/克"
-                          f"(现价{price:g}), 价差可覆盖往返手续费约5.7元/克, 可考虑接回")
+                          f"(现价{price:g}), 价差可覆盖往返成本约2.8元/克, 可考虑接回")
             gains.append(gain_estimate(price, "buyback"))
             month_progress(st, price, "buyback", calc_est(price, "buyback"))
             swing["bought"] = True
@@ -836,7 +836,7 @@ def main():
         else:
             trig = f"已跌破{period}下限 {low:g} 元/克" if price < low else None
             if trig and HOLDINGS == 0:
-                trig += "；短平快参考：回落已到位，等5分钟K线企稳后可接≤2万（目标+9元卖、止损-3元，当日限2笔）"
+                trig += "；短平快参考：回落已到位，等5分钟K线企稳后可接≤2万（目标+7元卖、止损-3元，当日限2笔）"
         st["limit"] = lim_now if (lim_now and trig) else (None if not lim_now else st.get("limit"))
         if not lim_now and st.get("limit"):
             st["limit"] = None

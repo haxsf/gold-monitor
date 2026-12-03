@@ -13,8 +13,8 @@ const CFG = {
   TP: 803,                    // 止盈参考
   BREAKEVEN: 795.8,           // 保本价 (成本792.9+卖费2.9, ≈伦敦金3715)
   SHORT_TP: 798.8,            // 短线减半位 (保本+3)
-  HOLDINGS: 50.633,           // 12-03 14:45 右侧追高4万@790成交, 跌破782止损
-  STOP_LOSS: 778,             // 追高仓硬止损v9(放宽4元防数据夜针杀)
+  HOLDINGS: 0,                // 12-03 18:13 已全部清仓(买入净价790.89/卖出净价795.53, 银行单笔+234.67); v9无追高机动资金
+  STOP_LOSS: 778,             // 保留作下次建仓参考; 空仓时止损分支不生效(HOLDINGS=0)
   PULLBACK_PCT: 0.8,          // 高位回落阈值(v9收紧更快锁利)
   RESET_GAP: 3.0,             // 状态重置价差
 };
@@ -122,8 +122,8 @@ async function monitor(env) {
   const price = q.price;
   let changed = false;
 
-  // 每30分钟写一次心跳(供流程复盘检查Worker存活), 每天48次KV写入, 不超免费额度
-  const slot = Math.floor(t.m / 30);
+  // 每5分钟写一次心跳(供本地判断Worker存活→在线则本地静默防重复推送), 每天288次KV写入, 不超免费额度
+  const slot = Math.floor(t.m / 5);
   if (st.hbSlot !== slot) { st.hbSlot = slot; st.hb = t.hhmm; changed = true; }
 
   // 维护当日高低(首次初始化或创新高/新低才写KV, 每天仅几次写入), 供换日归档进近5日历史
@@ -183,12 +183,11 @@ async function monitor(env) {
     st.limit = limit; changed = true;
   } else if (!limit && st.limit) { st.limit = null; changed = true; }
 
-  // 止盈参考: 持仓时是卖点; 空仓时同一位置是"右侧突破确认"追高点(机动6万)
-  // v8修正: 空仓时右侧突破线固定789(与本地/方案一致); 持仓时止盈参考仍走自适应TP
+  // 止盈参考: 持仓时是卖点; 空仓时静默置位(v9已取消追高机动资金, 突破不劝追高)
   const TPtrig = CFG.HOLDINGS > 0 ? TP : 789;
   if (price >= TPtrig && !st.tp) {
-    alerts.push(CFG.HOLDINGS > 0 ? `止盈参考位${TP}已升破` : `右侧突破确认: 升破${TPtrig}, 追高机动4万可执行(跌破782无条件止损,严禁加码)`);
-    st.tp = true; changed = true;
+    if (CFG.HOLDINGS > 0) alerts.push(`止盈参考位${TP}已升破`);
+    st.tp = true; changed = true;  // 空仓: 大涨静默, 仅置位防重复
   }
   else if (price < TPtrig - CFG.RESET_GAP && st.tp) { st.tp = false; changed = true; }
 
@@ -244,6 +243,14 @@ async function monitor(env) {
   if (!alerts.length) return "OK " + price + " " + t.hhmm;
 
   const title = "金价提醒(云端):" + price + " " + alerts[0];
+  // 跨通道去重: 推送前查KV最近推送记录, 同类告警5分钟内只发一条(防本地/云端同炸)
+  const dedupeKey = alerts[0].replace(/[\d.,\s,:：()（）元克]/g, "").slice(0, 16);
+  try {
+    const lp = await KV.get("last_push", "json");
+    const nowS = Math.floor(Date.now() / 1000);
+    if (lp && lp.key === dedupeKey && nowS - lp.t < 300) return "DUP-SKIP " + price;
+    await KV.put("last_push", JSON.stringify({ t: nowS, key: dedupeKey }));
+  } catch (e) {}
   const desp = `**当前金价:** ${price} 元/克（${q.src}）\n\n**时间:** ${t.hhmm}（北京时间）\n\n**触发:** ${alerts.join("；")}\n\n**来源:** Cloudflare 云函数 7×24 实时监测\n\n> 云端与本地可能各有一次提醒，重复请忽略。`;
   try {
     const body = new URLSearchParams();

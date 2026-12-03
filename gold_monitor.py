@@ -6,7 +6,7 @@
 - 越限提醒: 上下限不再写死, 按"此前5个交易日收盘区间±缓冲(约0.8%,至少3元)"随行情自适应;
   上限≈近期高点上方, 日间下限≈近期低点下方, 晚间下限另放宽10元(夜盘波动大), 区间漂移>=3元时推送新区间
 - 建仓档位: 跌破 774 / 768 / 762 → 推"建仓提醒"含各档金额(774接3万/768接7万/762接2万)（每档只推一次，回升3元以上自动重置）
-- 右侧追高: 空仓时升破自适应止盈参考(近期高点+缓冲+5元) → 推"右侧突破确认"(机动4万追入, 跌破778硬止损)
+- 右侧追高: v9已取消(机动4万已于12-03用完清仓); 空仓时升破止盈参考仅静默置位, 不再劝追高
 - 止盈参考: 升破行情自适应止盈位(近期高点+缓冲+5元) → 推"止盈提醒"（只推一次，回落3元以上自动重置）
 - 未触发/获取失败: 静默退出, 不发任何消息
 用法: python3 gold_monitor.py [--test]   # --test 强制发送一条测试推送验证通道
@@ -17,6 +17,8 @@ import requests
 
 # ===== 配置 =====
 SENDKEY = os.environ.get("GOLD_SENDKEY", "SCT482805TemOddyb9es5f4OOyqrXF3q5u")
+CF_ACCOUNT = "47c4efd48f328ebfde1ebea623afe299"   # Cloudflare Account ID
+CF_KV_NS = "ee802a26371c43dc9c9114eebbb17e7b"     # KV命名空间(gold-monitor-state), 存last_push去重
 HIGH_LIMIT = 795.0  # 统一上限
 LOW_DAY = 760.0     # 日间下限
 LOW_NIGHT = 750.0   # 晚间下限
@@ -27,10 +29,10 @@ SWING_SPREAD = 6.0  # 波段往返最小价差(元/克): 买卖往返手续费�
 PULLBACK_PCT = 0.8  # 自近期高点回落幅度(%) → 出仓提醒(收紧: 1.5→1.0)
 # ---- 月度目标配置(围绕"月赚8000") ----
 MONTH_TARGET = 8000.0  # 月度盈利目标(元)
-HOLDINGS = 0.0        # 12-03 18:13 全部50.63克经银行渠道@798.5清仓(+284元); 伦敦金3717新高兑现
-COST_BASIS = 792.90   # 790 + 买入手续费2.9
-FEE_ONE_WAY = 2.9      # 单边手续费(元/克), 往返约5.8
-BREAKEVEN = 795.80     # 成本792.9 + 卖出手续费2.9 (≈伦敦金3715)
+HOLDINGS = 0.0        # 12-03 18:13 全部50.5759克清仓; 银行成交: 买入净价790.89/卖出净价795.53, 单笔+234.67(银行官方)
+COST_BASIS = 790.89   # 银行成交净价(12-03买入4万成交39999.97/50.5759g), 非报价+估算费
+FEE_ONE_WAY = 2.9      # 单边手续费+价差(元/克), 往返约5.8; 银行双边实时价差约2.8
+BREAKEVEN = 793.80     # 成本790.89 + 卖出手续费2.9
 SPECIAL_CASH = 140000  # 左侧三档合计14万(12-03 15:01定稿v9中性偏激进): 774接3万/768接9万/762接2万; 右侧机动4万已用于790追入; 永久储备4万不预设任何用途
 BUY_TIERS = [774.0, 768.0, 762.0]  # v8: 762减量至2万——趋势破位后的接飞刀风险有限化; 6万储备应对计划外行情(如极端崩跌), 任何情况下不动用
 TIER_CASH = {774.0: 30000.0, 768.0: 90000.0, 762.0: 20000.0}
@@ -178,11 +180,73 @@ def get_gold_price(td_open=True, st=None):
         return round(conv + prem, 2), f"伦敦金折算(含内盘溢价{prem:+.1f})", meta
     return None, None, None
 
+def worker_alive(max_age=600):
+    """检查Cloudflare Worker心跳(KV state.hb, 5分钟一档)。
+    True=Worker在线 → 本地主告警静默(Worker每分钟已覆盖, 防双通道重复推送);
+    False=心跳超时/Worker挂了 → 本地接管推送; None=检查失败 → fail-open照常推送。"""
+    try:
+        tok = open("/workspace/.cf_token").read().strip()
+        r = requests.get(
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/state",
+            headers={"Authorization": "Bearer " + tok}, timeout=8, verify=CA)
+        if r.status_code != 200:
+            return None
+        hb = r.json().get("hb")  # "HH:MM" 北京时间
+        if not hb:
+            return None
+        h, m = map(int, hb.split(":"))
+        now = datetime.datetime.now()
+        last = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        if last > now:
+            last -= datetime.timedelta(days=1)  # 跨零点
+        return (now - last).total_seconds() <= max_age
+    except Exception:
+        return None
+
 def push_wechat(title, desp):
+    """推送Server酱, 双层去重:
+    ①本地即时去重(gold_state.json记录最近推送, 同标题5分钟内只发一次, 立即生效);
+    ②跨通道去重(Cloudflare KV last_push, 防本地/云端重复, 约60s生效)。
+    检查失败时fail-open(照常推送), 保证提醒不因去重故障而丢。"""
+    short = title[:32]
+    now_ts = int(datetime.datetime.now().timestamp())
+    try:
+        ls = json.load(open("/workspace/gold_state.json"))
+        lp = ls.get("_last_push")
+        if lp and lp.get("title") == short and now_ts - int(lp.get("t", 0)) < 300:
+            return "dup"  # 本地5分钟内已推过同一条 → 静默
+    except Exception:
+        pass
+    try:
+        tok = open("/workspace/.cf_token").read().strip()
+        r = requests.get(
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/last_push",
+            headers={"Authorization": "Bearer " + tok}, timeout=8, verify=CA)
+        if r.status_code == 200:
+            last = r.json()
+            if (last.get("title") == short and now_ts - int(last.get("t", 0)) < 300):
+                return "dup"  # 其他通道5分钟内已推过同一条 → 静默
+    except Exception:
+        pass
     r = requests.post(
         f"https://sctapi.ftqq.com/{SENDKEY}.send",
-        data={"title": title[:32], "desp": desp}, timeout=TIMEOUT, verify=CA)
-    return r.json().get("code") == 0
+        data={"title": short, "desp": desp}, timeout=TIMEOUT, verify=CA)
+    ok = r.json().get("code") == 0
+    if ok:
+        try:  # 写本地去重标记
+            ls = json.load(open("/workspace/gold_state.json"))
+            ls["_last_push"] = {"t": now_ts, "title": short}
+            json.dump(ls, open("/workspace/gold_state.json", "w"), ensure_ascii=False)
+        except Exception:
+            pass
+        try:  # 写KV去重标记(供其他通道读取)
+            requests.put(
+                f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/last_push",
+                headers={"Authorization": "Bearer " + open("/workspace/.cf_token").read().strip()},
+                data=json.dumps({"t": now_ts, "title": short}), timeout=8, verify=CA)
+        except Exception:
+            pass
+    return ok
 
 def build_advisory(price, meta, st, quiet=False):
     """根据当日振幅、盘中变动与近几日走势，生成策略调整提示。
@@ -627,9 +691,11 @@ def main():
     # ---- 盲区补报: 上次监测至今, 期间若有该报未报的触发点, 补发一条(解决休眠/限流漏报) ----
     try:
         rep = blind_spot_report(st, eff, low, is_day, in_quiet, price, now, td_open)
-        if rep:
+        if rep and worker_alive() is not True:  # Worker在线说明盲区期间云端已覆盖, 本地不重复补报
             ok2 = push_wechat(*rep)
-            log(f"GAP-BACKFILL gap_price={price} push={'OK' if ok2 else 'FAILED'} :: {rep[0]}")
+            log(f"GAP-BACKFILL gap_price={price} push={ok2} :: {rep[0]}")
+        elif rep:
+            log(f"GAP-BACKFILL-SKIP (worker在线已覆盖) :: {rep[0]}")
     except Exception:
         log("GAP-BACKFILL-ERR " + traceback.format_exc().replace("\n", " | "))
 
@@ -710,14 +776,13 @@ def main():
     else:
         st["pullback"] = {"high": 0, "done": False, "be_done": False}
 
-    # ---- 止盈参考位: 持仓时是卖点; 空仓时同一位置是"右侧突破确认"追高点(机动6万) ----
+    # ---- 止盈参考位: 持仓时是卖点; 空仓时静默置位(v9无追高机动资金, 突破不劝追高) ----
     if price >= eff["tp"] and not tp_done:
         if HOLDINGS > 0:
             extras.append(f"止盈参考位{eff['tp']:g}已升破")
-        else:
-            extras.append(f"右侧突破确认: 已放量升破{eff['tp']:g}, 追高机动4万可执行(跌破782无条件止损, 严禁加码)")
-        gains.append(gain_estimate(price, "tp"))
-        month_progress(st, price, "tp", calc_est(price, "tp"))
+            gains.append(gain_estimate(price, "tp"))
+            month_progress(st, price, "tp", calc_est(price, "tp"))
+        # 空仓: 大涨静默(无仓可兑现且无追高资金), 仅置位防重复
         tp_done = True
         changed = True
     elif price < eff["tp"] - RESET_GAP and tp_done:
@@ -838,11 +903,16 @@ def main():
         return
 
     save_state(st)  # 保存越限分支可能新增的月度账本记录
-    ok = push_wechat(title, desp)
-    log(f"ALERT ({period}) price={price} trig={trig} extras={extras} "
-        f"range={eff['high']:g}/{low:g} push={'OK' if ok else 'FAILED'}")
-    if ok:
-        sync_state_to_github(st)  # 同步"已报标记"到仓库, 云端复用以防重复报
+    # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅方案校验类本地独有消息照发
+    plan_only = bool(plan_msg)
+    if not plan_only and worker_alive() is True:
+        log(f"ALERT-SKIP (worker在线, 本地静默防重复) price={price} extras={extras}")
+    else:
+        ok = push_wechat(title, desp)
+        log(f"ALERT ({period}) price={price} trig={trig} extras={extras} "
+            f"range={eff['high']:g}/{low:g} push={ok}")
+        if ok:
+            sync_state_to_github(st)  # 同步"已报标记"到仓库, 云端复用以防重复报
 
 if __name__ == "__main__":
     try:

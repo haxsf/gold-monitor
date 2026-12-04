@@ -690,6 +690,28 @@ def main():
     # ---- 波动/趋势自适应策略提示（大变动再提醒, 小波动静默; 深夜仅保留盘中大变动） ----
     advisory = build_advisory(price, meta, st, quiet=in_quiet)
 
+    # ---- 自愈哨兵(每轮3分钟): Worker心跳停滞时本地接管+自动重部署, 每小时最多一次 ----
+    # 放在所有提前return之前, 确保静默轮也能巡检(12-04 Worker卡死3小时教训)
+    # 背景: 12-04 Worker因外部请求无超时+CF平台故障卡死3小时, 云端巡检任务写不到本地日志不可靠
+    if worker_alive() is not True:
+        sh = st.get("selfheal") or {"t": 0}
+        if _time.time() - sh.get("t", 0) > 3600 and os.path.exists("/workspace/.cf_token"):
+            sh["t"] = _time.time()
+            st["selfheal"] = sh
+            save_state(st)
+            try:
+                import subprocess as _sp
+                tok = open("/workspace/.cf_token").read().strip()
+                r = _sp.run([sys.executable, "/workspace/deploy_cf.py", tok, CF_ACCOUNT],
+                            capture_output=True, text=True, timeout=180)
+                ok = "部署完成" in (r.stdout or "")
+                msg = f"已自动重部署({'成功' if ok else '失败(CF平台异常)'}), 本地通道接管中"
+            except Exception as e:
+                msg = f"自动重部署异常: {str(e)[:60]}, 本地通道接管中"
+            push_wechat("⚠️监控自愈:Worker异常,本地接管",
+                        f"**时间:** {now.strftime('%H:%M')}\n\n**状况:** 云端Worker心跳停滞(≥15分钟未更新)\n\n**动作:** {msg}\n\n> 档位/止损/止盈提醒由本地监测(3分钟一轮)继续负责, 触线照报。")
+            log(f"SELF-HEAL worker异常, {msg}")
+
     # ---- 区间自适应: 根据近3日趋势/振幅动态调整监测区间 ----
     eff, notice = compute_ranges(st, price)
     if in_quiet:
@@ -962,7 +984,6 @@ def main():
 
     save_state(st)  # 保存越限分支可能新增的月度账本记录
     # 信息类消息(波动加剧/区间调整/趋势)一律静默: 不占用每天5条免费额度, 留给真触发;
-    # 大涨大跌Worker端已覆盖, 无需本地重复。方案变更(plan_msg)属用户明确要的, 保留。
     info_only = (not trig and not extras and not plan_msg)
     if info_only:
         log(f"INFO-SILENT (信息类不推送) price={price} kind={'策略' if advisory else '区间'}")

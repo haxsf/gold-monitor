@@ -748,15 +748,13 @@ def main():
 
     # ---- 利润保护(仅持仓时生效; 空仓时这些"卖出提醒"无意义, 自动跳过) ----
     if HOLDINGS > 0:
-        closes_hi = max((c["c"] for c in st.get("closes", [])[-5:]), default=price)
-        day_hi = meta["high"] if meta else price
-        recent_high = max(day_hi, closes_hi)
         pb = st.get("pullback", {})
+        # 只认"建仓后实际采样到的成交价新高", 不用行情接口的日高字段(meta.high含隔夜高点,
+        # 会把昨夜809.33当今天802新仓的高点, 误报"利润回吐")
         if not pb.get("high"):
-            # 新仓位首次运行: 以当前价为基准, 不追认建仓前的历史高点(否则会误报"利润回吐")
-            pb = {"high": price, "done": False, "be_done": False}
-        elif recent_high > pb.get("high", 0):
-            pb = {"high": recent_high, "done": False, "be_done": False}  # 创新高 → 全部重新武装
+            pb = {"high": max(price, COST_BASIS), "done": False, "be_done": False}
+        elif price > pb.get("high", 0):
+            pb = {"high": price, "done": False, "be_done": False}  # 真·创新高 → 全部重新武装
         drop_pct = (pb["high"] - price) / pb["high"] * 100 if pb.get("high") else 0.0
 
         # ① 利润回吐: 曾冲上短线机会位, 现跌破保本价 → 提醒一次, 重新站上保本+3元才重置

@@ -715,9 +715,8 @@ def main():
                 msg = f"已自动重部署({'成功' if ok else '失败(CF平台异常)'}), 本地通道接管中"
             except Exception as e:
                 msg = f"自动重部署异常: {str(e)[:60]}, 本地通道接管中"
-            push_wechat("⚠️监控自愈:Worker异常,本地接管",
-                        f"**时间:** {now.strftime('%H:%M')}\n\n**状况:** 云端Worker心跳停滞(≥15分钟未更新)\n\n**动作:** {msg}\n\n> 档位/止损/止盈提醒由本地监测(3分钟一轮)继续负责, 触线照报。")
-            log(f"SELF-HEAL worker异常, {msg}")
+            # 12-04 16:46 用户指示: 自愈/Worker故障属技术运维信息, 静默(只写日志), 不推微信打扰
+            log(f"SELF-HEAL worker异常, {msg} (静默:仅日志,本地接管中)")
 
     # ---- 区间自适应: 根据近3日趋势/振幅动态调整监测区间 ----
     eff, notice = compute_ranges(st, price)

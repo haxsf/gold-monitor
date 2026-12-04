@@ -215,16 +215,23 @@ def main():
     ]
     if notes:
         lines.append("**其他:** " + "；".join(notes))
-    if issues:
-        lines.append("\n**⚠️ 发现问题:**\n\n" + "\n".join(f"- {i}" for i in issues))
-        title = f"⚠️监控链路告警:{len(issues)}项异常"
+    # 12-04 16:46 用户指示: 云端Worker故障/自愈属技术运维信息, 静默(本地3分钟通道+云端兜底15分钟已接管), 不推微信
+    # 仅"本地监测断流/行情数据源失效/Token到期/本地方案漂移"这类需人工介入的真问题才告警
+    SILENT_KEYS = ("云端 Worker 心跳", "云端 KV", "云端 KV 方案指纹")
+    urgent = [i for i in issues if not any(i.startswith(k) for k in SILENT_KEYS)]
+    silent = [i for i in issues if any(i.startswith(k) for k in SILENT_KEYS)]
+    if silent:
+        log("SILENT(本地接管) " + " | ".join(silent)[:200])
+    if urgent:
+        lines.append("\n**⚠️ 发现问题:**\n\n" + "\n".join(f"- {i}" for i in urgent))
+        title = f"⚠️监控链路告警:{len(urgent)}项需人工处理"
         desp = "\n\n".join(lines) + "\n\n> 请尽快处理，避免监控断流。"
-        log(f"ISSUES {len(issues)} :: " + " | ".join(issues)[:200])
+        log(f"ISSUES {len(urgent)} :: " + " | ".join(urgent)[:200])
         ok_push = push(title, desp)
         log(f"PUSH {'OK' if ok_push else 'FAILED'}")
     else:
         log("ALL-OK " + " ".join(f"{k}={v}" for k, v in status.items()))
-        # 正常时静默: 只写本地日志, 不推微信(避免每30分钟打扰)
+        # 正常或无人工可处理项时静默: 只写本地日志, 不推微信(避免每30分钟打扰)
 
 if __name__ == "__main__":
     main()

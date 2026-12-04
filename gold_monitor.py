@@ -877,31 +877,6 @@ def main():
         changed = True
     st["rebound804"] = rb
 
-    # ---- 虚拟满仓追踪(假设情景): 假设18万@802买入(224.4克), 按满仓自救手册在关键位提醒 ----
-    # 12-04 13:20 模拟执行: 已在786.4总止损线赎回120克(虚拟realized=-1872), 剩余104.4克进入深止损阶段
-    # 纯教学/观察哨性质, 不代表真实持仓; 真实方案仍是空仓等774/768/762
-    sh = st.get("shadow") or {"half": True, "stop": True, "free": False, "cut": False}
-    if price >= 802 and not sh.get("half"):
-        extras.append(f"🎓虚拟满仓(余104.4克): 反弹到成本位802, 自救动作=清剩余仓全部解套(假设情景)")
-        sh["half"] = True
-        changed = True
-    elif price < 800 and sh.get("half"):
-        sh["half"] = False
-        changed = True
-    if price <= 780 and not sh.get("cut"):
-        vl = round(-1872 + (price - 802) * 104.4)
-        extras.append(f"🎓虚拟满仓(余104.4克): 跌破深止损线780(累计浮亏约{vl}元), 自救动作=剩余仓无条件清仓(假设情景)")
-        sh["cut"] = True
-        changed = True
-    elif price > 784 and sh.get("cut"):
-        sh["cut"] = False
-        changed = True
-    if price >= 809 and not sh.get("free"):
-        extras.append(f"🎓虚拟满仓(余104.4克): 反弹到809, 全面解套且盈利, 自救动作=清仓或只留底仓(假设情景)")
-        sh["free"] = True
-        changed = True
-    st["shadow"] = sh
-
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)

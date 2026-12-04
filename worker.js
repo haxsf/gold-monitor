@@ -21,9 +21,11 @@ const CFG = {
 const OZ = 31.1035;
 const dec = new TextDecoder("utf-8"); // 数字字段为 ASCII，GBK 中文乱码不影响取价
 
-async function fetchText(url) {
+async function fetchText(url, ms = 5000) {
+  // 必须带超时: 12-04 11:00起新浪接口对CF边缘挂起, 无超时导致monitor整体卡死、心跳停写
   const r = await fetch(url, {
     headers: { "Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0" },
+    signal: AbortSignal.timeout(ms),
   });
   return dec.decode(await r.arrayBuffer());
 }
@@ -118,14 +120,17 @@ async function monitor(env) {
   }
   st.day = t.day;
 
-  const q = await getPrice(st, tdOpen(t));
-  if (!q || !(q.price > 0)) return "NO-PRICE";
-  const price = q.price;
+  // 每5分钟写一次心跳(提前到取价之前: 即使数据源挂起/失败也能证明Worker存活), 每天288次KV写入
   let changed = false;
-
-  // 每5分钟写一次心跳(供本地判断Worker存活→在线则本地静默防重复推送), 每天288次KV写入, 不超免费额度
   const slot = Math.floor(t.m / 5);
   if (st.hbSlot !== slot) { st.hbSlot = slot; st.hb = t.hhmm; changed = true; }
+
+  const q = await getPrice(st, tdOpen(t));
+  if (!q || !(q.price > 0)) {
+    if (changed) { try { await KV.put("state", JSON.stringify(st)); } catch (e) {} }
+    return "NO-PRICE " + t.hhmm;
+  }
+  const price = q.price;
 
   // 维护当日高低(首次初始化或创新高/新低才写KV, 每天仅几次写入), 供换日归档进近5日历史
   // 注意: 夜盘时接口的high/low字段不更新(停留在白盘), 必须用实时价一并纳入追踪
@@ -149,22 +154,6 @@ async function monitor(env) {
     alerts.push(`📈回升提醒: 金价已回升到${price}(≥804), 从791止损位反弹${(price-791).toFixed(1)}元`);
     st.rebound804 = true; changed = true;
   } else if (price < 801 && st.rebound804) { st.rebound804 = false; changed = true; }
-
-  // 虚拟满仓追踪(假设情景): 18万@802买入(224.4克); 12-04 13:20 已模拟在786.4赎回120克(-1872), 余104.4克
-  if (!st.shadow) st.shadow = { half: true, stop: true, cut: false, free: false };
-  if (price >= 802 && !st.shadow.half) {
-    alerts.push(`🎓虚拟满仓(余104.4克): 反弹到成本位802, 自救动作=清剩余仓全部解套(假设情景)`);
-    st.shadow.half = true; changed = true;
-  } else if (price < 800 && st.shadow.half) { st.shadow.half = false; changed = true; }
-  if (price <= 780 && !st.shadow.cut) {
-    const vl = Math.round(-1872 + (price - 802) * 104.4);
-    alerts.push(`🎓虚拟满仓(余104.4克): 跌破深止损线780(累计约${vl}元), 自救动作=剩余仓无条件清仓(假设情景)`);
-    st.shadow.cut = true; changed = true;
-  } else if (price > 784 && st.shadow.cut) { st.shadow.cut = false; changed = true; }
-  if (price >= 809 && !st.shadow.free) {
-    alerts.push(`🎓虚拟满仓(余104.4克): 反弹到809, 全面解套且盈利, 自救动作=清仓或只留底仓(假设情景)`);
-    st.shadow.free = true; changed = true;
-  }
 
   // 越限/止盈随实际行情自适应(12-02 13:37): 此前5日高低区间 ± 缓冲(约0.8%, 至少3元); 晚间下限另放宽10元
   let HIGH = CFG.HIGH, LOWD = CFG.LOW_DAY, LOWn = CFG.LOW_NIGHT, TP = CFG.TP;
@@ -285,7 +274,7 @@ async function monitor(env) {
   try {
     const body = new URLSearchParams();
     body.set("title", title); body.set("desp", desp);
-    await fetch("https://sctapi.ftqq.com/" + CFG.SCT + ".send", { method: "POST", body });
+    await fetch("https://sctapi.ftqq.com/" + CFG.SCT + ".send", { method: "POST", body, signal: AbortSignal.timeout(8000) });
     return "PUSH " + price + " " + alerts.join("/");
   } catch (e) { return "PUSH-FAIL " + e.message; }
 }

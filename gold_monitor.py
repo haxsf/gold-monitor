@@ -42,9 +42,16 @@ HOLDINGS = 0.0        # 12-04 11:02 短平快37.38g@791止损全部卖出(-411.2
 COST_BASIS = 802.00   # 12-04短平快买入净价802.00(报价已含费用)
 FEE_ONE_WAY = 1.4      # 单边成本(元/克): 银行报价已含手续费与价差(页脚明示), 全部成本=双边价差≈2.8, 单边≈1.4
 BREAKEVEN = 804.80     # 留档(12-04短平快)
-SPECIAL_CASH = 180000  # 左侧四档合计18万(12-04 14:30定稿v10): 774接3万/768接9万/762接2万/756接4万(极端档); 原'永久储备4万'于12-04转入756极端档, 用户另有20万备用金不入场
-BUY_TIERS = [774.0, 768.0, 762.0, 756.0]  # v10: 新增756极端档4万——仅应对非农爆冷/议息超预期激进等极端崩跌; 20万备用金(生活应急)任何情况下不入场
+SPECIAL_CASH = 180000  # 左侧四档合计18万(12-04 14:30定稿v10): 774接3万/768接9万/762接2万/756接4万(极端档)
+BUY_TIERS = [774.0, 768.0, 762.0, 756.0]  # v10: 新增756极端档4万——仅应对非农爆冷/议息超预期激进等极端崩跌
 TIER_CASH = {774.0: 30000.0, 768.0: 90000.0, 762.0: 20000.0, 756.0: 40000.0}
+# v11(12-04 15:10): 20万备用金解禁——用户明确"极佳的时间投入"。极佳=硬标准, 不凭情绪:
+#   条件A 恐慌崩跌: 价格 < RESERVE_FLOOR(740)
+#   条件B 黄金坑:   756档已触发 且 价格 < RESERVE_B_PRICE(750) 且 较日内高点跌幅>=3%
+# 触发一次性推送(回升3元重置), 建议分批入场(如740/735/730各~1/3), 禁止一把梭
+RESERVE_CASH = 200000.0
+RESERVE_FLOOR = 740.0
+RESERVE_B_PRICE = 750.0
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -887,6 +894,27 @@ def main():
         sp["done"] = False
         changed = True
     st["dhigh"], st["scalp"] = dhinfo, sp
+
+    # ---- v11 备用金极佳时机: 20万仅在恐慌级机会推送, 一次性, 回升3元重置 ----
+    res = st.get("reserve", {"a": False, "b": False})
+    daydrop = (dhinfo["h"] - price) / dhinfo["h"] * 100 if dhinfo.get("h") else 0.0
+    if price < RESERVE_FLOOR and not res.get("a"):
+        extras.append(f"🎯备用金极佳时机(条件A·恐慌崩跌): 金价{price:g}已跌破{RESERVE_FLOOR:g}。"
+                      f"20万备用金解禁可入场, 建议分批(如{RESERVE_FLOOR:g}/{RESERVE_FLOOR-5:g}/{RESERVE_FLOOR-10:g}各约6.7万), 禁止一把梭")
+        res["a"] = True
+        changed = True
+    elif price > RESERVE_FLOOR + RESET_GAP and res.get("a"):
+        res["a"] = False
+        changed = True
+    if price < RESERVE_B_PRICE and tiers.get("756") and daydrop >= 3.0 and not res.get("b"):
+        extras.append(f"🎯备用金极佳时机(条件B·黄金坑): 四档弹药已用完仍跌破{RESERVE_B_PRICE:g}, 较日高{dhinfo['h']:g}已跌{daydrop:.1f}%, "
+                      f"恐慌抛售确认。20万备用金可分批入场, 禁止一把梭")
+        res["b"] = True
+        changed = True
+    elif price > RESERVE_B_PRICE + RESET_GAP and res.get("b"):
+        res["b"] = False
+        changed = True
+    st["reserve"] = res
 
     # ---- 回升到804提醒(空仓): 用户要求, 触发一次; 回落到801以下重新武装 ----
     rb = st.get("rebound804", False)

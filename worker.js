@@ -9,11 +9,14 @@ const CFG = {
   LOW_NIGHT: 750,     // 晚间下限(兜底默认)
   TIERS: [774, 768, 762, 756], // 建仓档 (12-04 14:30 v10四档: 774接3万/768接9万/762接2万/756极端档4万)
   TIER_CASH: { 774: 30000, 768: 90000, 762: 20000, 756: 40000 },
-  PLAN_FP: "v20261204-1430|空仓|左侧774接3万/768接9万/762接2万/756接4万|18万全投, 20万备用金不入场",
+  PLAN_FP: "v20261204-1510|空仓|左侧774接3万/768接9万/762接2万/756接4万|18万四档全投; 20万备用金v11解禁: <740恐慌崩跌 或 756档后<750且日跌幅>=3% 即推极佳时机(分批禁梭哈)",
   TP: 803,                    // 止盈参考
   BREAKEVEN: 804.8,           // 留档
   SHORT_TP: 807.8,            // 留档; 空仓时短线分支不生效
   HOLDINGS: 0,                // 12-04 11:02 短平快@791止损卖出(-411.2); 主力档774/768/762待触发
+  // v11(12-04 15:10): 20万备用金解禁——极佳时机硬标准
+  RESERVE_FLOOR: 740,         // 条件A: 恐慌崩跌破740
+  RESERVE_B_PRICE: 750,       // 条件B: 756档已触发且跌破750且较日高跌>=3%
   STOP_LOSS: 799.0,           // 留档; 空仓时止损分支不生效
   PULLBACK_PCT: 0.8,          // 高位回落阈值(v9收紧更快锁利)
   RESET_GAP: 3.0,             // 状态重置价差
@@ -175,7 +178,7 @@ async function monitor(env) {
   // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
   if (st.planFp !== CFG.PLAN_FP) {
     st.planFp = CFG.PLAN_FP; changed = true;
-    alerts.push(`🧭方案已更新(v9中性偏激进): 🚨止损782→778, 回落出场1%→0.8%, 768档7万→9万, 储备剩4万`);
+    alerts.push(`🧭方案已更新(v11备用金解禁): 18万四档不变(774/768/762/756); 20万备用金新增极佳时机推送——跌破740恐慌崩跌, 或756档后跌破750且日跌幅≥3%(黄金坑); 触发一次性, 回升3元重置, 建议分批禁梭哈`);
   }
 
   // 建仓档：跌破触发一次，回升 RESET_GAP 重置
@@ -188,6 +191,17 @@ async function monitor(env) {
     } else if (price > lvl + CFG.RESET_GAP && tiers[k]) { tiers[k] = false; changed = true; }
   }
   st.tiers = tiers;
+
+  // v11 备用金极佳时机: 20万仅恐慌级机会推送, 一次性, 回升3元重置
+  if (price < CFG.RESERVE_FLOOR && !st.resA) {
+    alerts.push(`🎯备用金极佳时机(条件A·恐慌崩跌): 金价${price}已跌破${CFG.RESERVE_FLOOR}。20万备用金解禁可入场, 建议分批(740/735/730各约6.7万), 禁止一把梭`);
+    st.resA = true; changed = true;
+  } else if (price > CFG.RESERVE_FLOOR + CFG.RESET_GAP && st.resA) { st.resA = false; changed = true; }
+  const dayDrop = st.dayHigh ? (st.dayHigh - price) / st.dayHigh * 100 : 0;
+  if (price < CFG.RESERVE_B_PRICE && tiers["756"] && dayDrop >= 3 && !st.resB) {
+    alerts.push(`🎯备用金极佳时机(条件B·黄金坑): 四档弹药已用完仍跌破${CFG.RESERVE_B_PRICE}, 较日高${st.dayHigh}已跌${dayDrop.toFixed(1)}%, 恐慌抛售确认。20万备用金可分批入场, 禁止一把梭`);
+    st.resB = true; changed = true;
+  } else if (price > CFG.RESERVE_B_PRICE + CFG.RESET_GAP && st.resB) { st.resB = false; changed = true; }
 
   // 越限（进入触发一次，回到区间重置，避免每分钟轰炸）
   const low = day ? LOWD : LOWn;

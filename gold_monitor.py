@@ -952,6 +952,12 @@ def main():
         return
 
     save_state(st)  # 保存越限分支可能新增的月度账本记录
+    # 信息类消息(波动加剧/区间调整/趋势)一律静默: 不占用每天5条免费额度, 留给真触发;
+    # 大涨大跌Worker端已覆盖, 无需本地重复。方案变更(plan_msg)属用户明确要的, 保留。
+    info_only = (not trig and not extras and not plan_msg)
+    if info_only:
+        log(f"INFO-SILENT (信息类不推送) price={price} kind={'策略' if advisory else '区间'}")
+        return
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅方案校验类本地独有消息照发
     plan_only = bool(plan_msg)
     if not plan_only and worker_alive() is True:

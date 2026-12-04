@@ -144,6 +144,12 @@ async function monitor(env) {
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
 
+  // 回升到804提醒(空仓): 用户要求价格回升到804时告知; 触发一次, 回落到801以下重新武装
+  if (CFG.HOLDINGS === 0 && price >= 804 && !st.rebound804) {
+    alerts.push(`📈回升提醒: 金价已回升到${price}(≥804), 从791止损位反弹${(price-791).toFixed(1)}元`);
+    st.rebound804 = true; changed = true;
+  } else if (price < 801 && st.rebound804) { st.rebound804 = false; changed = true; }
+
   // 越限/止盈随实际行情自适应(12-02 13:37): 此前5日高低区间 ± 缓冲(约0.8%, 至少3元); 晚间下限另放宽10元
   let HIGH = CFG.HIGH, LOWD = CFG.LOW_DAY, LOWn = CFG.LOW_NIGHT, TP = CFG.TP;
   const hist = st.hist || [];

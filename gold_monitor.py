@@ -866,6 +866,17 @@ def main():
         changed = True
     st["dhigh"], st["scalp"] = dhinfo, sp
 
+    # ---- 回升到804提醒(空仓): 用户要求, 触发一次; 回落到801以下重新武装 ----
+    rb = st.get("rebound804", False)
+    if HOLDINGS == 0 and price >= 804 and not rb:
+        extras.append(f"📈回升提醒: 金价已回升到{price:g}(≥804), 从791止损位反弹{price-791:g}元")
+        rb = True
+        changed = True
+    elif price < 801 and rb:
+        rb = False
+        changed = True
+    st["rebound804"] = rb
+
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)

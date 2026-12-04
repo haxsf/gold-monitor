@@ -150,18 +150,19 @@ async function monitor(env) {
     st.rebound804 = true; changed = true;
   } else if (price < 801 && st.rebound804) { st.rebound804 = false; changed = true; }
 
-  // 虚拟满仓追踪(假设情景): 18万@802买入(224.4克), 按自救手册在关键动作位提醒; 教学观察哨, 非真实持仓
-  if (!st.shadow) st.shadow = { half: false, stop: false, free: false };
+  // 虚拟满仓追踪(假设情景): 18万@802买入(224.4克); 12-04 13:20 已模拟在786.4赎回120克(-1872), 余104.4克
+  if (!st.shadow) st.shadow = { half: true, stop: true, cut: false, free: false };
   if (price >= 802 && !st.shadow.half) {
-    alerts.push(`🎓虚拟满仓(18万@802): 反弹到成本位802, 自救动作=减仓一半解除风险(假设情景)`);
+    alerts.push(`🎓虚拟满仓(余104.4克): 反弹到成本位802, 自救动作=清剩余仓全部解套(假设情景)`);
     st.shadow.half = true; changed = true;
   } else if (price < 800 && st.shadow.half) { st.shadow.half = false; changed = true; }
-  if (price <= 786.4 && !st.shadow.stop) {
-    alerts.push(`🎓虚拟满仓(18万@802): 跌破总止损线786.4(浮亏约-3500), 自救动作=无条件砍一半保命(假设情景)`);
-    st.shadow.stop = true; changed = true;
-  } else if (price > 790 && st.shadow.stop) { st.shadow.stop = false; changed = true; }
+  if (price <= 780 && !st.shadow.cut) {
+    const vl = Math.round(-1872 + (price - 802) * 104.4);
+    alerts.push(`🎓虚拟满仓(余104.4克): 跌破深止损线780(累计约${vl}元), 自救动作=剩余仓无条件清仓(假设情景)`);
+    st.shadow.cut = true; changed = true;
+  } else if (price > 784 && st.shadow.cut) { st.shadow.cut = false; changed = true; }
   if (price >= 809 && !st.shadow.free) {
-    alerts.push(`🎓虚拟满仓(18万@802): 反弹到809, 全面解套且盈利, 自救动作=清仓或只留底仓(假设情景)`);
+    alerts.push(`🎓虚拟满仓(余104.4克): 反弹到809, 全面解套且盈利, 自救动作=清仓或只留底仓(假设情景)`);
     st.shadow.free = true; changed = true;
   }
 

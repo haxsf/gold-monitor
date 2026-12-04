@@ -150,6 +150,21 @@ async function monitor(env) {
     st.rebound804 = true; changed = true;
   } else if (price < 801 && st.rebound804) { st.rebound804 = false; changed = true; }
 
+  // 虚拟满仓追踪(假设情景): 18万@802买入(224.4克), 按自救手册在关键动作位提醒; 教学观察哨, 非真实持仓
+  if (!st.shadow) st.shadow = { half: false, stop: false, free: false };
+  if (price >= 802 && !st.shadow.half) {
+    alerts.push(`🎓虚拟满仓(18万@802): 反弹到成本位802, 自救动作=减仓一半解除风险(假设情景)`);
+    st.shadow.half = true; changed = true;
+  } else if (price < 800 && st.shadow.half) { st.shadow.half = false; changed = true; }
+  if (price <= 786.4 && !st.shadow.stop) {
+    alerts.push(`🎓虚拟满仓(18万@802): 跌破总止损线786.4(浮亏约-3500), 自救动作=无条件砍一半保命(假设情景)`);
+    st.shadow.stop = true; changed = true;
+  } else if (price > 790 && st.shadow.stop) { st.shadow.stop = false; changed = true; }
+  if (price >= 809 && !st.shadow.free) {
+    alerts.push(`🎓虚拟满仓(18万@802): 反弹到809, 全面解套且盈利, 自救动作=清仓或只留底仓(假设情景)`);
+    st.shadow.free = true; changed = true;
+  }
+
   // 越限/止盈随实际行情自适应(12-02 13:37): 此前5日高低区间 ± 缓冲(约0.8%, 至少3元); 晚间下限另放宽10元
   let HIGH = CFG.HIGH, LOWD = CFG.LOW_DAY, LOWn = CFG.LOW_NIGHT, TP = CFG.TP;
   const hist = st.hist || [];

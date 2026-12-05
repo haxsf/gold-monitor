@@ -947,44 +947,56 @@ def main():
             changed = True
     st["swing"] = swing
 
-    # ---- 短平快回落提醒(空仓): 较日内高点回落>=7元一次性提醒, 价格重新逼近高点时重置 ----
+    # ---- 短平快回落提醒(空仓): v15起止损止盈随当日波动动态定, 不再固定7元/3元 ----
     # 不是预测最低点: 只提示"回落深度已够", 企稳判断由用户按剧本执行
     dhinfo = st.get("dhigh") or {}
     today = now.strftime("%Y-%m-%d")
     if dhinfo.get("d") != today:
-        dhinfo = {"d": today, "h": price}
-    try:  # 借用云端Worker(每分钟采样)的日内高点, 补本地3分钟采样漏掉的峰值
+        dhinfo = {"d": today, "h": price, "l": price}
+    try:  # 借用云端Worker(每分钟采样)的日内高低, 补本地3分钟采样漏掉的极值
         tok = open("/workspace/.cf_token").read().strip()
         rr = requests.get(
             f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/state",
             headers={"Authorization": "Bearer " + tok}, timeout=8, verify=CA)
         if rr.status_code == 200:
             wh = float(rr.json().get("dayHigh") or 0)
+            wl = float(rr.json().get("dayLow") or 0)
             if wh > dhinfo["h"]:
                 dhinfo["h"] = wh
+            if wl and (dhinfo.get("l") is None or wl < dhinfo["l"]):
+                dhinfo["l"] = wl
     except Exception:
         pass
     if price > dhinfo["h"]:
         dhinfo["h"] = price
+    if price < dhinfo.get("l", price):
+        dhinfo["l"] = price
+    # v15(12-05 21:00): 波动基准=日内实际振幅(元/克); 盘初样本不足(<3元)时回退近5日均振幅×现价
+    # 目标价差=振幅×0.5(clamp 5~12元), 止损价差=振幅×0.25(clamp 3~6元), 盈亏比恒≥2
+    vol = dhinfo["h"] - dhinfo.get("l", price)
+    if vol < 3:
+        amps = [c.get("amp", 0) for c in st.get("closes", [])][-5:]
+        vol = (sum(amps) / len(amps) / 100.0 * price) if amps else 7.0
+    tp_gap = min(12.0, max(5.0, vol * 0.5))
+    sl_gap = min(6.0, max(3.0, vol * 0.25))
     # v14(12-05 11:29): 机会驱动, 不锁死2笔——有回落机会就报; 反弹回高点附近重新武装下一笔
     # 风控靠纪律(系统不知实际盈亏): 连亏2笔停手写进文案; 当日≥4笔升级警告防情绪化
-    # 基准仍为"日内高点回落7元"(非预测最低点), 企稳判断由用户按5分钟K执行
     sp = st.get("scalp", {"done": False, "day": today, "cnt": 0})
     if sp.get("day") != today:
         sp = {"done": False, "day": today, "cnt": 0}  # 换日重置笔数
-    if HOLDINGS == 0 and price <= dhinfo["h"] - 7 and not sp.get("done"):
+    if HOLDINGS == 0 and price <= dhinfo["h"] - tp_gap and not sp.get("done"):
         drop = dhinfo["h"] - price
         n = sp.get("cnt", 0) + 1
-        extras.append(f"📍短平快当日第{n}笔: 较今日高{dhinfo['h']:g}回落{drop:.1f}元。"
+        extras.append(f"📍短平快当日第{n}笔: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(今日波动基准{vol:.1f}元)。"
                       f"接位≈{price:g}(等5分钟K企稳再接≤3万/约{30000/price:.0f}克), "
-                      f"目标{price+7:g}卖(净赚约150元), 止损{price-3:g}无条件"
+                      f"目标{price+tp_gap:g}卖(约+{tp_gap:g}元), 止损{price-sl_gap:g}无条件(-{sl_gap:g})"
                       + ("；⚠️连亏2笔立即停手" if n >= 2 else "")
                       + (f"；🚨今日已第{n}笔, 只做有把握的, 别为做而做" if n >= 4 else ""))
         sp["done"] = True
         sp["cnt"] = n
         changed = True
     elif price >= dhinfo["h"] - 1 and sp.get("done"):
-        sp["done"] = False  # 反弹回高点附近=目标+7已到/重新武装, 准备下一笔
+        sp["done"] = False  # 反弹回高点附近=目标已到/重新武装, 准备下一笔
         changed = True
     st["dhigh"], st["scalp"] = dhinfo, sp
 

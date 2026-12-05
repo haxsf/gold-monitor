@@ -146,9 +146,13 @@ async function monitor(env) {
     if (st.dayHigh !== pH || st.dayLow !== pL) changed = true;
   }
 
-  // 短平快回落提醒(空仓): 较日内高点回落>=7元一次性提醒, 重新逼近高点时重置; 不预测最低点, 只提示回落深度
-  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
-    alerts.push(`日内回落提醒: 较今日高点${st.dayHigh}已回落${(st.dayHigh - price).toFixed(1)}元, 回落深度够短平快接位(等5分钟K线企稳后接≤3万, 目标+7元卖、止损-3元)`);
+  // 短平快回落提醒(空仓): v15止损止盈随波动动态定——目标=振幅×0.5(clamp5~12), 止损=振幅×0.25(clamp3~6)
+  // 盘初振幅样本不足(<3元)按7元基准处理; 重新逼近高点时重置; 不预测最低点, 只提示回落深度
+  const vol = (st.dayHigh && st.dayLow) ? (st.dayHigh - st.dayLow) : 7;
+  const tpGap = Math.min(12, Math.max(5, vol * 0.5));
+  const slGap = Math.min(6, Math.max(3, vol * 0.25));
+  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - tpGap && !st.scalpDone) {
+    alerts.push(`📍短平快机会: 较今日高点${st.dayHigh}已回落${(st.dayHigh - price).toFixed(1)}元(波动基准${vol.toFixed(1)}元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(约+${tpGap.toFixed(1)}元), 止损${(price - slGap).toFixed(1)}无条件(-${slGap.toFixed(1)})`);
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
 

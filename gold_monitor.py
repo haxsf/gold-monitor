@@ -52,6 +52,15 @@ TIER_CASH = {774.0: 30000.0, 768.0: 90000.0, 762.0: 20000.0, 756.0: 40000.0}
 RESERVE_CASH = 200000.0
 RESERVE_FLOOR = 740.0
 RESERVE_B_PRICE = 750.0
+# ---- v12(12-05 08:40): 趋势双向 + 盘中动态调整 ----
+# 核心: 国际先行、国内跟随, 用时间差; 涨吃进、跌抛出; 早盘定调、盘中随形势调整
+V12_TREND_UP_PCT = 2.0     # 国际日涨幅≥2%且站上5日高 → 趋势启动确认
+V12_TREND_DN_PCT = 2.0     # 国际日跌幅≥2%且跌破5日低 → 趋势转跌确认
+V12_DIP_NARROW = 2.0       # 折价收窄到±2元内 → 国内跟涨确认(吃进前置条件)
+V12_DIP_PULLBACK = 3.0     # 趋势吃进: 自日内高点回调3-5元企稳再接
+V12_TRIAL_CASH = 40000.0   # 趋势吃进首笔试探4万(3-5万区间)
+V12_DAY_LIMIT = 3          # 盘中调整提醒每日上限(防轰炸)
+V12_SWING_PCT = 1.5        # 伦敦金盘中较开盘急变≥1.5% → 盘中调整提醒
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -144,7 +153,10 @@ def get_spot_conv():
             return None, None
         OZ = 31.1035
         meta = {"prev": round(prev_xau * fx / OZ, 2), "high": round(hi * fx / OZ, 2),
-                "low": round(lo * fx / OZ, 2), "date": p1[12]}
+                "low": round(lo * fx / OZ, 2), "date": p1[12],
+                # v12趋势判断用: 美元计价原始值 + 汇率 + 折算价
+                "xau": xau, "xau_prev": prev_xau, "xau_high": hi, "xau_low": lo,
+                "fx": fx, "conv": round(xau * fx / OZ, 2)}
         return round(xau * fx / OZ, 2), meta
     except Exception:
         return None, None
@@ -271,6 +283,77 @@ def push_wechat(title, desp):
         except Exception:
             pass
     return ok
+
+def v12_signals(price, meta, st, now):
+    """v12(12-05)趋势双向+盘中调整: 国际先行国内跟随, 涨吃进/跌抛出/盘中随形势调整。
+    返回 (extras列表, changed)。所有信号带去重状态与每日上限, 防轰炸。"""
+    if not meta or not meta.get("xau_prev") or not meta.get("conv"):
+        return [], False
+    v = st.get("v12") or {}
+    today = now.strftime("%Y-%m-%d")
+    if v.get("d") != today:
+        v = {"d": today, "day_cnt": 0}  # 换日仅重置计数, 趋势确认状态按日期字段保留
+    xau, xp, xh = meta["xau"], meta["xau_prev"], meta.get("xau_high", meta["xau"])
+    conv = meta["conv"]
+    chg_pct = (xau - xp) / xp * 100.0          # 国际日涨跌%
+    prem = price - conv                         # 内盘溢价(负=折价)
+    extras, changed = [], False
+
+    # ① 趋势启动确认: 国际涨≥2%且站日内高位附近 → 提示关注吃进机会(一次性/日)
+    if chg_pct >= V12_TREND_UP_PCT and xau >= xh * 0.998 and v.get("trend_up_d") != today:
+        v["trend_up_d"] = today
+        extras.append(f"📈国际趋势启动: 伦敦金日涨{chg_pct:.1f}%({xp:.0f}→{xau:.0f})站稳日内高位。"
+                      f"国内跟涨在即(现{price:g}/折价{prem:+.1f}元), 关注回调企稳吃进机会, 勿追第一跳")
+        changed = True
+
+    # ② 趋势吃进点: 趋势向上 + 折价收窄到±2内 + 自日内高回调3-5元 → 吃4万试探(一次性/日)
+    dh = (st.get("dhigh") or {}).get("h") or price
+    pullback = dh - price
+    if (v.get("trend_up_d") == today and abs(prem) <= V12_DIP_NARROW
+            and V12_DIP_PULLBACK <= pullback <= V12_DIP_PULLBACK + 2
+            and v.get("dip_d") != today):
+        v["dip_d"] = today
+        extras.append(f"🎯趋势吃进点: 国际趋势向上+折价收窄至{prem:+.1f}元, 自日内高{dh:g}回调{pullback:.1f}元已企稳。"
+                      f"可吃约{V12_TRIAL_CASH/10000:g}万试探(约{V12_TRIAL_CASH/price:.0f}克), 止损-3元无条件, 单笔不超5万")
+        changed = True
+
+    # ③ 趋势转跌: 国际跌≥2% → 持仓当日减仓/清仓; 空仓则提示勿抄底(一次性/日)
+    if chg_pct <= -V12_TREND_DN_PCT and v.get("trend_dn_d") != today:
+        v["trend_dn_d"] = today
+        if HOLDINGS > 0:
+            extras.append(f"⚠️国际趋势转跌: 伦敦金日跌{abs(chg_pct):.1f}%({xp:.0f}→{xau:.0f})。"
+                          f"当日减仓/清仓, 不许犹豫(12-04犹豫税教训)")
+        else:
+            extras.append(f"⚠️国际急跌: 伦敦金日跌{abs(chg_pct):.1f}%, 空仓勿抄底第一跳, 等企稳按四档接")
+        changed = True
+
+    # ③b 持仓回撤≥5元 → 减仓保利润(与持仓状态联动, 一次性/日)
+    if HOLDINGS > 0:
+        pbh = (st.get("pullback") or {}).get("high") or 0
+        if pbh and (pbh - price) >= 5 and v.get("drawdown_d") != today:
+            v["drawdown_d"] = today
+            extras.append(f"⚠️趋势回撤: 自高点{pbh:g}回落{pbh-price:.1f}元, 减仓保住利润")
+            changed = True
+
+    # ④ 盘中调整: 国际急变≥1.5% / 振幅异常≥4% / 内外价差>5元 → 建议随形势调整方案(每日≤3条)
+    suggest = []
+    if abs(chg_pct) >= V12_SWING_PCT:
+        suggest.append(f"国际盘中{'涨' if chg_pct>0 else '跌'}{abs(chg_pct):.1f}%")
+    if meta.get("xau_low"):
+        amp = (xh - meta["xau_low"]) / xp * 100.0
+        if amp >= 4.0:
+            suggest.append(f"日内振幅{amp:.1f}%超常")
+    if abs(prem) > 5:
+        suggest.append(f"内外价差{prem:+.1f}元(国内{'折价' if prem<0 else '溢价'}异常)")
+    if suggest and v.get("day_cnt", 0) < V12_DAY_LIMIT and v.get("last_suggest") != "|".join(suggest):
+        v["day_cnt"] = v.get("day_cnt", 0) + 1
+        v["last_suggest"] = "|".join(suggest)
+        extras.append(f"📊盘中形势变化: {'、'.join(suggest)}。建议按国际方向动态调整今日接位/仓位, "
+                      f"不守死方案(今日第{v['day_cnt']}次调整提示)")
+        changed = True
+
+    st["v12"] = v
+    return extras, changed
 
 def build_advisory(price, meta, st, quiet=False):
     """根据当日振幅、盘中变动与近几日走势，生成策略调整提示。
@@ -926,6 +1009,18 @@ def main():
         changed = True
     st["rebound804"] = rb
 
+    # ---- v12 趋势双向 + 盘中动态调整(国际先行国内跟随) ----
+    # 单独取国际数据: T+D撮合时 get_gold_price 的 meta 无xau字段, 趋势判断必须用伦敦金原始值
+    try:
+        _conv, _spot_meta = get_spot_conv()
+        if _spot_meta and _spot_meta.get("xau_prev"):
+            _v12_extras, _v12_changed = v12_signals(price, _spot_meta, st, now)
+            if _v12_extras:
+                extras.extend(_v12_extras)
+                changed = changed or _v12_changed
+    except Exception as _e:
+        log(f"V12-SKIP {str(_e)[:60]}")
+
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)
@@ -1015,9 +1110,13 @@ def main():
     if info_only:
         log(f"INFO-SILENT (信息类不推送) price={price} kind={'策略' if advisory else '区间'}")
         return
-    # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅方案校验类本地独有消息照发
-    plan_only = bool(plan_msg)
-    if not plan_only and worker_alive() is True:
+    # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
+    # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
+    v12_only = bool(extras) and any(
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "⚠️国际趋势转跌", "⚠️趋势回撤", "📊盘中形势变化"))
+        for e in extras)
+    local_only = bool(plan_msg) or v12_only
+    if not local_only and worker_alive() is True:
         log(f"ALERT-SKIP (worker在线, 本地静默防重复) price={price} extras={extras}")
     else:
         ok = push_wechat(title, desp)

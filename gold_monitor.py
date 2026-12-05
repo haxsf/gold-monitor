@@ -966,14 +966,23 @@ def main():
         pass
     if price > dhinfo["h"]:
         dhinfo["h"] = price
-    sp = st.get("scalp", {"done": False})
-    if HOLDINGS == 0 and price <= dhinfo["h"] - 7 and not sp.get("done"):
-        extras.append(f"日内回落提醒: 较今日高点{dhinfo['h']:g}已回落{dhinfo['h'] - price:g}元, 回落深度够短平快接位"
-                      f"(等5分钟K线企稳后接≤3万, 目标+7元卖、止损-3元)")
+    # v13(12-05): 当日2笔计数, 每笔带接位/目标/止损具体数字; 反弹回高点附近=目标达成→重新武装下一笔
+    # 基准用"日内高点回落7元"(非预测最低点), 企稳判断仍由用户按剧本执行
+    sp = st.get("scalp", {"done": False, "day": today, "cnt": 0})
+    if sp.get("day") != today:
+        sp = {"done": False, "day": today, "cnt": 0}  # 换日重置笔数
+    if (HOLDINGS == 0 and price <= dhinfo["h"] - 7 and not sp.get("done")
+            and sp.get("cnt", 0) < 2):
+        drop = dhinfo["h"] - price
+        extras.append(f"📍短平快{sp.get('cnt',0)+1}/2: 较今日高{dhinfo['h']:g}回落{drop:.1f}元。"
+                      f"接位≈{price:g}(等5分钟K企稳再接≤3万/约{30000/price:.0f}克), "
+                      f"目标{price+7:g}卖(净赚约150元), 止损{price-3:g}无条件"
+                      + ("；第1笔若亏则此笔停手" if sp.get("cnt", 0) >= 1 else ""))
         sp["done"] = True
+        sp["cnt"] = sp.get("cnt", 0) + 1
         changed = True
     elif price >= dhinfo["h"] - 1 and sp.get("done"):
-        sp["done"] = False
+        sp["done"] = False  # 反弹回高点附近=目标+7已到/重新武装, 准备下一笔
         changed = True
     st["dhigh"], st["scalp"] = dhinfo, sp
 

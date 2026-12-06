@@ -22,6 +22,8 @@ td.l,th.l{text-align:left}
 .verdict{border-radius:10px;padding:14px 18px;margin-top:14px;font-size:14px;font-weight:600}
 .v-half{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
 .v-no{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+.v-ok{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe}
+h3{margin:18px 0 8px;font-size:15px;color:#1e293b}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .kpi{background:#f8fafc;border-radius:10px;padding:14px;text-align:center}
 .kpi .v{font-size:24px;font-weight:800} .kpi .k{font-size:12px;color:#64748b;margin-top:3px}
@@ -30,8 +32,8 @@ ul{margin:10px 0 0 20px;font-size:13px;color:#475569} li{margin:6px 0}
 @media(max-width:680px){.grid2{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 
-<h1>v18 双轨策略 · 历史数据验证</h1>
-<div class="sub">数据：AU0 日K 2008-01-09 ~ 2026-12-04（4605根，18年）+ 15分钟线35日 + 伦敦金日K10年 ｜ 口径：现货（期货减2元）、扣往返成本2.8元/克、无未来函数、随机对照</div>
+<h1>v19 双轨策略 · 历史数据验证（含近年复核）</h1>
+<div class="sub">数据：AU0 日K 2008-01-09 ~ 2026-12-04（4605根，18年）+ 近3年/近5年窗口复核 + 15分钟线35日 + 伦敦金日K10年 ｜ 口径：现货（期货减2元）、扣往返成本2.8元/克、无未来函数、随机对照、去极值稳健性</div>
 
 <div class="card" style="border-top:4px solid #0f172a">
 <h2>一句话结论</h2>
@@ -110,6 +112,38 @@ ul{margin:10px 0 0 20px;font-size:13px;color:#475569} li{margin:6px 0}
 <tr><td class="l">恐慌抄底 MA200 -8%（12笔）</td><td class="r">均+3.04% / 累计+36%</td></tr>
 </tbody></table>
 <div class="note">金叉期收益是死叉期的近5倍——再次说明"顺方向持有"才是大钱来源。恐慌抄底阈值 -8% 在 -5/-8/-10/-12/-15 中表现最好，v19 定的 8% 得到数据支持（但仅12笔，轻仓参考）。</div>
+</div>
+
+<div class="card" style="border-top:4px solid #2563eb">
+<h2>近年数据复核（2024–2026 / 2022–2026）：早期市场结构已变，结论还成立吗？ <span class="badge b-half">核心不变</span></h2>
+<div class="lead">18 年数据里 2008–2013 是低波动慢牛，与现在金价 1800→4000+ 的行情结构差异很大。本节只用近年数据复核：指标（MA200/振幅）仍用全周期预热以保证计算正确，但<b>交易统计只落在窗口内</b>——既无未来函数，又聚焦当下市场。</div>
+
+<table><thead><tr><th class="l">短平快三窗口对照（7/8/5收盘确认，扣2.8元/克）</th><th>机会数</th><th>胜率</th><th>均净利/克</th><th>累计/克</th></tr></thead><tbody>
+<tr><td class="l">近3年 · v17全做</td><td>459</td><td>37%</td><td class="g">-2.15</td><td class="g">-988</td></tr>
+<tr><td class="l">近3年 · v19只趋稳</td><td>186</td><td>48%</td><td class="g">-0.93</td><td class="g">-173</td></tr>
+<tr><td class="l">近5年 · v17全做</td><td>484</td><td>37%</td><td class="g">-2.07</td><td class="g">-1000</td></tr>
+<tr><td class="l">近5年 · v19只趋稳</td><td>205</td><td>47%</td><td class="g">-0.93</td><td class="g">-190</td></tr>
+<tr><td class="l">全周期 · v19只趋稳</td><td>280</td><td>51%</td><td class="g">-0.73</td><td class="g">-204</td></tr>
+</tbody></table>
+<div class="note">结论稳定：<b>近年短平快依然是亏的（趋稳期 -0.93/克）</b>，闸门同样少亏 810+ 元/克、随机对照 100 百分位。状态分层也一致——近3年趋稳 -0.93 / 中间 -2.63 / 动荡 -4.14 元每克，越动荡越亏。换近几年的数据，小钱线降级的结论<b>不变</b>。</div>
+
+<h3 style="margin:18px 0 8px;font-size:15px">趋稳线敏感性：近年收紧到 1.0 竟转正——但经得起去极值吗？</h3>
+<table><thead><tr><th class="l">趋稳线</th><th>近3年均净利/克</th><th>近5年均净利/克</th><th>近3年机会数</th><th>去极值后（剔除最好年份）</th></tr></thead><tbody>
+<tr><td class="l">1.0（更严）</td><td class="r">+0.53</td><td class="r">+0.36</td><td>41</td><td>+0.45 / +0.28 <b class="r">✓仍为正</b></td></tr>
+<tr><td class="l">1.2</td><td class="r">+0.47</td><td class="r">+0.29</td><td>83</td><td>-0.00 / -0.17 <b class="g">✗靠2024单年</b></td></tr>
+<tr><td class="l">1.5（v19当前）</td><td class="g">-0.93</td><td class="g">-0.93</td><td>186</td><td>-1.21 / -1.17 <b class="g">✗剔后更负</b></td></tr>
+</tbody></table>
+<div class="verdict v-no">✗ 同样要用去极值检验：线 1.2 剔除 2024 年后转负、线 1.5 剔除后更负——<b>"收紧到1.2能赚钱"依然是靠单一年份的假象</b>。只有线 1.0 剔除最好年份后仍为正，但它近3年仅 41 次机会（年均约14次）、<b>2026 年一次都没有</b>，且全周期口径是 -0.01（不赚钱）。线1.0 本质是"更挑剔=几乎不做"，不是发现了新规律。<b>→ 维持 v19 的 1.5 不动；若想进一步降频，可把1.0当候选，但代价是近乎放弃短平快。</b></div>
+
+<h3 style="margin:18px 0 8px;font-size:15px">大钱线：近年数据反而更支持"死叉空仓"</h3>
+<table><thead><tr><th class="l">窗口</th><th>金叉（多头）期买入持有</th><th>死叉（空头）期买入持有</th><th>恐慌抄底</th></tr></thead><tbody>
+<tr><td class="l">近3年</td><td class="r">+83.7%（599天）</td><td class="g">-11.2%（109天，空仓躲过）</td><td>仅2笔，均+0.56%</td></tr>
+<tr><td class="l">近5年</td><td class="r">+115.7%（991天）</td><td class="g">-2.7%（201天，空仓躲过）</td><td>仅2笔，均+0.56%</td></tr>
+<tr><td class="l">全周期</td><td class="r">+291.7%（2806天）</td><td class="r">+27.1%（1597天）</td><td>-8%档12笔，均+3.04%</td></tr>
+</tbody></table>
+<div class="note">两个近年特有的重要差异：<b>①全周期死叉期其实还在涨（+27%），但近年死叉期是真的跌</b>（近3年 -11.2%）——说明 v19"死叉空仓避险"的价值在近年<b>更突出</b>。②恐慌抄底近年几乎无机会（只触发2次，且要跌到 MA200 下方12%）——印证它是"极端才出手"的工具，不是常态策略。大钱线的定位在近年数据下<b>被强化而非削弱</b>。</div>
+
+<div class="verdict v-ok" style="margin-top:14px">✓ <b>近年复核总结（与18年结论一致，且互相加固）</b>：①短平快近年仍亏，闸门有效但只少亏不变赚 → 小钱线维持"练习仓"降级；②所有"收紧/放大价差能赚钱"的参数经去极值检验都是靠个别年份，<b>不调参</b>；③大钱线在近年更关键——死叉期真跌、金叉期收益是死叉的 7 倍以上，顺方向持有才是对的策略；④恐慌抄底近年无机会，符合"极端才出手"定位。系统维持 v19，无需改动。</div>
 </div>
 
 <div class="card" style="border-top:4px solid #0f172a">

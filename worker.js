@@ -9,7 +9,7 @@ const CFG = {
   LOW_NIGHT: 750,     // 晚间下限(兜底默认)
   TIERS: [774, 768, 762, 756], // 建仓档 (12-04 14:30 v10四档: 774接3万/768接9万/762接2万/756极端档4万)
   TIER_CASH: { 774: 30000, 768: 90000, 762: 20000, 756: 40000 },
-  PLAN_FP: "v20261206-1035|空仓|双轨v20(18年+近年数据验证): 小钱=短平快'双重闸门'(方向闸门:死叉期无条件停用,回测死叉胜率23%均-3.29/克送钱; 波动闸门:近5日均振幅<1.5%趋稳才做; 两条件都满足+回落7接3万目标+8止损-5收盘确认; 练习仓非利润源); 趋势仓回落12接2万(不加方向闸门); 大钱=大盘方向(伦敦金MA50/MA200金叉死叉,18年回测择时降回撤45%→33%但跑输满仓,定位避险+极端机会; 方向由本地写KV mkt-dir供Worker读); 静态四档774/768/762/756崩盘保险; 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向(本地独有,Worker不重复)",
+  PLAN_FP: "v20261206-1046|空仓|双轨v21(18年+近年数据验证): 小钱=双轨短平快——主仓3万守双重闸门(金叉+波动趋稳才做,回落7接目标+8止损-5收盘确认)+1万娱乐练习仓(死叉/非趋稳期回落7元也提醒,标注负期望练手非盈利亏了当学费,绝不加大仓); 两轨互斥当天最多一条; 趋势仓回落12接2万; 大钱=大盘方向(伦敦金MA50/MA200金叉死叉,择时降回撤但跑输满仓定位避险+极端机会; 方向由本地写KV mkt-dir供Worker读); 静态四档774/768/762/756崩盘保险; 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向(本地独有,Worker不重复)",
   TP: 803,                    // 止盈参考
   BREAKEVEN: 804.8,           // 留档
   SHORT_TP: 807.8,            // 留档; 空仓时短线分支不生效
@@ -169,24 +169,22 @@ async function monitor(env) {
   //   → 加波动状态闸门: 只在趋稳期机会性轻仓, 其余停用。v16重心档/v15振幅公式均已废弃。
   // v20(12-06 10:35)方向总闸门: 回测死叉期做短平快胜率仅23%、均-3.29元/克(近3年, 明确送钱), 金叉期接近打平。
   //   → 死叉期无条件停用; 大盘方向未知(mkt-dir读不到)时保守不停用, 避免误伤金叉机会。
+  // v21(12-06 10:46)双轨短平快: 主仓3万守v20双闸门(金叉+趋稳); 另设1万娱乐练习仓——死叉/非趋稳期回落也提醒,
+  //   明确标注"负期望·练手非盈利·亏了当学费"。两者互斥, 当天最多一条, 不混淆不打扰。
   const tpGap = 8, slGap = 5;
+  const FUN_CASH = 10000;
   const vs = volState(st);
   st.volState = vs;
   const calm = vs.ok && vs.regime === "趋稳";
-  if (mktBear || !calm) {
-    // 死叉期或非趋稳期停用, 换日/换态首次发一条说明, 避免用户疑惑为何不提醒
-    const gateKey = mktBear ? "bear" : vs.regime;
-    if (st.scalpGateKey !== gateKey || st.scalpGateDay !== t.day) {
-      if (mktBear) {
-        alerts.push(`🛡️短平快已停用(方向闸门v20): 大盘死叉(伦敦金MA50<MA200空头)。回测死叉期做短平快胜率仅23%、均-3.29元/克(近3年, 明确送钱), 今日不做, 只等大钱线避险/四档极端档机会。`);
-      } else {
-        alerts.push(`🛡️短平快已停用(波动闸门): 近5日均振幅${vs.avg.toFixed(2)}%(${vs.regime}窗口)。18年回测此窗口做短平快扣成本后是亏的, 今日不做, 只等四档/大钱线机会。`);
-      }
-      st.scalpGateKey = gateKey; st.scalpGateDay = t.day; changed = true;
-    }
-  } else if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
+  const mainOk = !mktBear && calm;
+  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
     const drop = st.dayHigh - price;
-    alerts.push(`📍短平快机会[金叉+趋稳·机会性轻仓]: 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)。提示: 回测此窗口扣2.8成本后接近打平(-0.46/克), 练习仓非利润源, 没把握可不做。`);
+    if (mainOk) {
+      alerts.push(`📍短平快·主仓[金叉+趋稳双闸门]: 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)。`);
+    } else {
+      const why = mktBear ? "大盘死叉" : `波动${vs.regime}`;
+      alerts.push(`🎯娱乐练习仓[非盈利·练手]: 当前${why}, 主短平快仓按纪律停用, 但你要的小钱机会来了——单列1万练习仓(约${(FUN_CASH/price).toFixed(0)}克), 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元, 接位≈${price}(等5分钟K企稳), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元≈+${(FUN_CASH/price*tpGap).toFixed(0)}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元≈-${(FUN_CASH/price*slGap).toFixed(0)}元, 收盘确认)。⚠️诚实提醒: 回测此窗口扣2.8成本后是负期望(死叉胜率23%/均-3.29元每克), 你赚的是手感和纪律、不是钱, 亏了当学费; 只用这1万, 绝不追加大仓, 连亏2笔停手。`);
+    }
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
 
@@ -216,7 +214,7 @@ async function monitor(env) {
   // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
   if (st.planFp !== CFG.PLAN_FP) {
     st.planFp = CFG.PLAN_FP; changed = true;
-    alerts.push(`🧭方案已更新(v20·按18年+近年数据修正): 小钱线加方向总闸门——短平快须'大盘金叉+波动趋稳'双条件才做(死叉期无条件停用: 回测死叉胜率仅23%均-3.29元/克明确送钱; 趋势仓回落12接2万不受方向闸门约束); 大钱线不变——大盘方向(伦敦金MA50/MA200金叉死叉,择时降回撤45%→33%但跑输满仓,定位避险+极端机会); 静态四档崩盘保险+20万备用金v11不变; 当前大盘空头, 短平快停用中`);
+    alerts.push(`🧭方案已更新(v21·按你的诉求修正): 短平快拆双轨——①主仓3万守双闸门(金叉+趋稳才做,维持纪律); ②新增1万娱乐练习仓: 死叉/非趋稳期回落7元也提醒,让你没大机会时能赚点零花,但明确标注负期望·练手非盈利·亏了当学费,只用这1万绝不加大仓,连亏2笔停手; 两轨互斥当天最多一条; 趋势仓回落12接2万不受闸门约束; 大钱线(大盘方向)与四档/备用金v11不变; 当前大盘空头走练习仓轨`);
   }
 
   // 建仓档：跌破触发一次，回升 RESET_GAP 重置

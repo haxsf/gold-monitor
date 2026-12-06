@@ -1102,35 +1102,31 @@ def main():
     sp = st.get("scalp", {"done": False, "day": today, "cnt": 0})
     if sp.get("day") != today:
         sp = {"done": False, "day": today, "cnt": 0}  # 换日重置笔数
-    if mkt_bear or not calm:
-        # v20: 死叉期或波动非趋稳期停用短平快。首次进入该状态时发一条说明(低频, 换日/换态才重发), 避免用户疑惑
-        if mkt_bear:
-            reason = (f"🛡️短平快已停用(方向闸门v20): 大盘死叉(伦敦金MA50<MA200, 空头)。"
-                      f"历史回测死叉期做短平快胜率仅23%、均-3.29元/克(近3年, 明确送钱), "
-                      f"今日不做短平快, 只等大钱线避险/四档极端档机会。")
-        else:
-            tag = "未知" if not volst.get("ok") else volst["regime"]
-            reason = (f"🛡️短平快已停用(波动闸门): 近5日平均振幅{volst.get('avg',0):.2f}%({tag}窗口)。"
-                      f"18年回测此窗口做短平快扣成本后是亏的"
-                      f"({'动能紊乱, 最容易追高杀低' if tag=='动荡' else '胜率不足, 不值得冒成本'}), "
-                      f"今日不做短平快, 只等四档/大钱线机会。")
-        gate_key = "bear" if mkt_bear else tag
-        if sp.get("gate_key") != gate_key or sp.get("gate_d") != today:
-            extras.append(reason)
-            sp["gate_key"] = gate_key
-            sp["gate_d"] = today
-            changed = True
-    elif HOLDINGS == 0 and price <= dhinfo["h"] - V17_DIP and not sp.get("done"):
+    # v21(12-06 10:46) 双轨短平快: 主仓3万守v20双闸门; 用户要"没大机会时用小钱做点短平快赚零花",
+    #   另设1万娱乐练习仓——死叉/非趋稳期也提醒, 但明确标注"负期望·练手非盈利·亏了当学费"。
+    #   两者互斥: 主仓闸门通过走主仓(3万), 否则回落到位走练习仓(1万)。当天最多一条, 不混淆不打扰。
+    FUN_CASH = 10000  # 娱乐练习仓单笔上限(与主仓3万/趋势仓2万/四档/备用金互不占用)
+    main_ok = (not mkt_bear) and calm
+    if HOLDINGS == 0 and price <= dhinfo["h"] - V17_DIP and not sp.get("done"):
         drop = dhinfo["h"] - price
         n = sp.get("cnt", 0) + 1
-        extras.append(f"📍短平快当日第{n}笔[趋稳窗口·机会性轻仓]: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(回测定参7元)。"
-                      f"接位≈{price:g}(等5分钟K企稳再接≤3万/约{30000/price:.0f}克), "
-                      f"目标{price+tp_gap:g}卖(+{tp_gap:g}元), 止损{price-sl_gap:g}(-{sl_gap:g}元,"
-                      f"收盘价跌破才算破位, 不盯瞬时刺穿)。"
-                      f"提示: 18年回测短平快扣2.8成本后接近打平(-0.42/克), 这是练习仓不是利润来源, "
-                      f"没把握可不做"
-                      + ("；⚠️连亏2笔立即停手" if n >= 2 else "")
-                      + (f"；🚨今日已第{n}笔, 只做有把握的, 别为做而做" if n >= 4 else ""))
+        if main_ok:
+            extras.append(f"📍短平快·主仓当日第{n}笔[金叉+趋稳双闸门]: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(回测定参7元)。"
+                          f"接位≈{price:g}(等5分钟K企稳再接≤3万/约{30000/price:.0f}克), "
+                          f"目标{price+tp_gap:g}卖(+{tp_gap:g}元), 止损{price-sl_gap:g}(-{sl_gap:g}元,"
+                          f"收盘价跌破才算破位, 不盯瞬时刺穿)。"
+                          + ("；⚠️连亏2笔立即停手" if n >= 2 else "")
+                          + (f"；🚨今日已第{n}笔, 只做有把握的, 别为做而做" if n >= 4 else ""))
+        else:
+            why = "大盘死叉" if mkt_bear else f"波动{volst.get('regime','未知')}"
+            extras.append(f"🎯娱乐练习仓当日第{n}笔[非盈利·练手]: 当前{why}, 主短平快仓按纪律停用, "
+                          f"但你要的小钱机会来了——单列{FUN_CASH/10000:g}万练习仓(约{FUN_CASH/price:.0f}克), "
+                          f"较今日高{dhinfo['h']:g}回落{drop:.1f}元, 接位≈{price:g}(等5分钟K企稳), "
+                          f"目标{price+tp_gap:g}卖(+{tp_gap:g}元≈+{FUN_CASH/price*tp_gap:.0f}元), "
+                          f"止损{price-sl_gap:g}(-{sl_gap:g}元≈-{FUN_CASH/price*sl_gap:.0f}元, 收盘确认)。"
+                          f"⚠️诚实提醒: 回测此窗口扣2.8成本后是负期望(死叉胜率23%/均-3.29元每克), "
+                          f"你赚的是手感和纪律、不是钱, 亏了当学费; 只用这1万, 绝不追加大仓, 连亏2笔停手。"
+                          + (f"；🚨今日已第{n}笔, 见好就收别恋战" if n >= 3 else ""))
         sp["done"] = True
         sp["cnt"] = n
         changed = True
@@ -1204,12 +1200,10 @@ def main():
         else:
             trig = f"已跌破{period}下限 {low:g} 元/克" if price < low else None
             if trig and HOLDINGS == 0:
-                if calm and not mkt_bear:
-                    trig += "；短平快[趋稳窗口·机会性]: 可接≤3万(目标+8/止损-5收盘确认), 非必做, 连亏2笔停手"
-                elif mkt_bear:
-                    trig += "；短平快已停用(大盘死叉), 只等大钱线避险/四档极端档机会"
+                if main_ok:
+                    trig += "；短平快主仓[金叉+趋稳]: 可接≤3万(目标+8/止损-5收盘确认), 非必做, 连亏2笔停手"
                 else:
-                    trig += "；短平快已停用(非趋稳窗口), 只等四档/大钱线机会"
+                    trig += "；主短平快仓停用, 若回落7元到位可用1万娱乐练习仓练手(负期望·非盈利, 亏了当学费, 详见回落提醒)"
         st["limit"] = lim_now if (lim_now and trig) else (None if not lim_now else st.get("limit"))
         if not lim_now and st.get("limit"):
             st["limit"] = None

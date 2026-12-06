@@ -317,7 +317,7 @@ async function monitor(env) {
   try {
     const lp = await KV.get("last_push", "json");
     const nowS = Math.floor(Date.now() / 1000);
-    if (lp && lp.key === dedupeKey && nowS - lp.t < 300) return "DUP-SKIP " + price;
+    if (lp && lp.key === dedupeKey && nowS - lp.t < 1200) return "DUP-SKIP " + price;
     await KV.put("last_push", JSON.stringify({ t: nowS, key: dedupeKey }));
   } catch (e) {}
   const desp = `**当前金价:** ${price} 元/克（${q.src}）\n\n**时间:** ${t.hhmm}（北京时间）\n\n**触发:** ${alerts.join("；")}\n\n**来源:** Cloudflare 云函数 7×24 实时监测\n\n> 云端与本地可能各有一次提醒，重复请忽略。`;

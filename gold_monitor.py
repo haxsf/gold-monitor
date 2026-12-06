@@ -283,18 +283,32 @@ def worker_alive(max_age=600):
     except Exception:
         return None
 
+DEDUP_WIN = 1200  # 12-07: 5分钟太短(两通道15分钟间隔仍重复推), 放宽到20分钟覆盖兜底通道15分钟节拍
+
+def _dedup_key(text):
+    """与worker.js同口径的归一化key: 去掉数字/标点/空白后取前16字, 使两通道标题可对上"""
+    base = text
+    for p in ("金价提醒(云端):", "金价提醒(云端)", "金价提醒:", "金价提醒",
+              "金价方案调整提醒", "金价区间调整提醒", "金价策略提醒:"):
+        if base.startswith(p):
+            base = base[len(p):]
+            break
+    return re.sub(r"[\d.,\s,:：()（）元克]", "", base)[:16]
+
 def push_wechat(title, desp):
     """推送Server酱, 双层去重:
-    ①本地即时去重(gold_state.json记录最近推送, 同标题5分钟内只发一次, 立即生效);
-    ②跨通道去重(Cloudflare KV last_push, 防本地/云端重复, 约60s生效)。
+    ①本地即时去重(gold_state.json记录最近推送, 同key 15分钟内只发一次, 立即生效);
+    ②跨通道去重(Cloudflare KV last_push, 防本地/云端重复, 与worker.js共用同一key口径)。
     检查失败时fail-open(照常推送), 保证提醒不因去重故障而丢。"""
     short = title[:32]
     now_ts = int(datetime.datetime.now().timestamp())
+    key = _dedup_key(title)
     try:
         ls = json.load(open("/workspace/gold_state.json"))
         lp = ls.get("_last_push")
-        if lp and lp.get("title") == short and now_ts - int(lp.get("t", 0)) < 300:
-            return "dup"  # 本地5分钟内已推过同一条 → 静默
+        if lp and now_ts - int(lp.get("t", 0)) < DEDUP_WIN and (
+                lp.get("key") == key or lp.get("title") == short):
+            return "dup"  # 本地窗口内已推过同一条 → 静默
     except Exception:
         pass
     try:
@@ -304,8 +318,9 @@ def push_wechat(title, desp):
             headers={"Authorization": "Bearer " + tok}, timeout=8, verify=CA)
         if r.status_code == 200:
             last = r.json()
-            if (last.get("title") == short and now_ts - int(last.get("t", 0)) < 300):
-                return "dup"  # 其他通道5分钟内已推过同一条 → 静默
+            if now_ts - int(last.get("t", 0)) < DEDUP_WIN and (
+                    last.get("key") == key or last.get("title") == short):
+                return "dup"  # 其他通道窗口内已推过同一条 → 静默
     except Exception:
         pass
     r = requests.post(
@@ -315,15 +330,15 @@ def push_wechat(title, desp):
     if ok:
         try:  # 写本地去重标记
             ls = json.load(open("/workspace/gold_state.json"))
-            ls["_last_push"] = {"t": now_ts, "title": short}
+            ls["_last_push"] = {"t": now_ts, "key": key, "title": short}
             json.dump(ls, open("/workspace/gold_state.json", "w"), ensure_ascii=False)
         except Exception:
             pass
-        try:  # 写KV去重标记(供其他通道读取)
+        try:  # 写KV去重标记(供其他通道读取, key口径与worker.js一致)
             requests.put(
                 f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/last_push",
                 headers={"Authorization": "Bearer " + open("/workspace/.cf_token").read().strip()},
-                data=json.dumps({"t": now_ts, "title": short}), timeout=8, verify=CA)
+                data=json.dumps({"t": now_ts, "key": key, "title": short}), timeout=8, verify=CA)
         except Exception:
             pass
     return ok
@@ -481,6 +496,12 @@ def v12_signals(price, meta, st, now):
     today = now.strftime("%Y-%m-%d")
     if v.get("d") != today:
         v = {"d": today, "day_cnt": 0}  # 换日仅重置计数, 趋势确认状态按日期字段保留
+    # 12-07修正: 行情日期不是今天/昨天(如周一开盘前拿到的是周五收盘数据)→休市旧数据,
+    # 盘中信号全部静默, 防止把上周五行情当"盘中形势变化"重复推送(06:00/06:15两连推教训)
+    qd = str(meta.get("date", "") or "")
+    yday = (now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    if qd and qd not in (today, yday):
+        return [], False
     xau, xp, xh = meta["xau"], meta["xau_prev"], meta.get("xau_high", meta["xau"])
     conv = meta["conv"]
     chg_pct = (xau - xp) / xp * 100.0          # 国际日涨跌%

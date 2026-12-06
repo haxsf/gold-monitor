@@ -61,6 +61,14 @@ V12_DIP_PULLBACK = 3.0     # 趋势吃进: 自日内高点回调3-5元企稳再�
 V12_TRIAL_CASH = 40000.0   # 趋势吃进首笔试探4万(3-5万区间)
 V12_DAY_LIMIT = 3          # 盘中调整提醒每日上限(防轰炸)
 V12_SWING_PCT = 1.5        # 伦敦金盘中较开盘急变≥1.5% → 盘中调整提醒
+# ---- v16(12-06 09:20): 动态重心档 —— 解决静态档位"刻舟求剑"够不着的问题 ----
+# 核心: 机会档锚定滚动重心(近5日收盘均MA5), 随行情上移; 价格较重心回调1.5%/3%企稳即接2万/2万(合计4万趋势仓)
+# 静态四档774/768/762/756降级为"崩盘保险档"仅极端跌破才用; 原v12趋势吃进死锁(折价±2永不满足)由本档取代
+CENTER_MA_DAYS = 5          # 滚动重心=近5日收盘均
+CENTER_DIP1_PCT = 1.5       # 重心档①: 较重心回调1.5%接2万
+CENTER_DIP2_PCT = 3.0       # 重心档②: 较重心回调3%再接2万
+CENTER_CASH_PER_DIP = 20000.0  # 每档2万, 两档合计4万(=趋势试探仓)
+CENTER_REARM = 3.0          # 反弹回重心上方3元 → 重新武装, 下次回调再报
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -306,16 +314,33 @@ def v12_signals(price, meta, st, now):
                       f"国内跟涨在即(现{price:g}/折价{prem:+.1f}元), 关注回调企稳吃进机会, 勿追第一跳")
         changed = True
 
-    # ② 趋势吃进点: 趋势向上 + 折价收窄到±2内 + 自日内高回调3-5元 → 吃4万试探(一次性/日)
-    dh = (st.get("dhigh") or {}).get("h") or price
-    pullback = dh - price
-    if (v.get("trend_up_d") == today and abs(prem) <= V12_DIP_NARROW
-            and V12_DIP_PULLBACK <= pullback <= V12_DIP_PULLBACK + 2
-            and v.get("dip_d") != today):
-        v["dip_d"] = today
-        extras.append(f"🎯趋势吃进点: 国际趋势向上+折价收窄至{prem:+.1f}元, 自日内高{dh:g}回调{pullback:.1f}元已企稳。"
-                      f"可吃约{V12_TRIAL_CASH/10000:g}万试探(约{V12_TRIAL_CASH/price:.0f}克), 止损-3元无条件, 单笔不超5万")
-        changed = True
+    # ②v16(12-06) 动态重心档(主力机会): 滚动重心MA5锚定, 较重心回调1.5%/3%企稳即接2万/2万(合计4万趋势仓)
+    #   取代原v12死锁吃进(折价±2 + 回调3-5 三条件叠加=永不触发)。重心随行情每天上移, 不再刻舟求剑等774。
+    #   closes在build_advisory(781行)已更新到当日, 此处直接取近N日收盘算重心
+    cls = [c["c"] for c in st.get("closes", [])[-CENTER_MA_DAYS:] if c.get("c")]
+    if len(cls) >= 2 and HOLDINGS == 0:
+        ma = sum(cls) / len(cls)
+        lvl1 = ma * (1 - CENTER_DIP1_PCT / 100.0)   # 档①接位
+        lvl2 = ma * (1 - CENTER_DIP2_PCT / 100.0)   # 档②接位
+        # 档①: 较重心回调≥1.5%
+        if price <= lvl1 and v.get("cdip1_d") != today:
+            v["cdip1_d"] = today
+            extras.append(f"🎯重心档①(动态机会): 现价{price:g}较近{CENTER_MA_DAYS}日重心{ma:.1f}回调"
+                          f"{(ma-price)/ma*100:.1f}%达{CENTER_DIP1_PCT:g}%。可接约{CENTER_CASH_PER_DIP/10000:g}万"
+                          f"(约{CENTER_CASH_PER_DIP/price:.0f}克), 等5分钟K企稳再接, 止损-3无条件。"
+                          f"重心随行情上移(旧静态774档已不适用于上涨趋势)")
+            changed = True
+        # 档②: 较重心回调≥3%
+        if price <= lvl2 and v.get("cdip2_d") != today:
+            v["cdip2_d"] = today
+            extras.append(f"🎯重心档②(动态机会): 现价{price:g}较重心{ma:.1f}回调{(ma-price)/ma*100:.1f}%达{CENTER_DIP2_PCT:g}%, "
+                          f"可再接约{CENTER_CASH_PER_DIP/10000:g}万(两档合计4万趋势仓), 止损-3无条件")
+            changed = True
+        # 反弹回重心上方→重新武装(下次回调可再报)
+        if price >= ma + CENTER_REARM:
+            if v.get("cdip1_d") or v.get("cdip2_d"):
+                v.pop("cdip1_d", None); v.pop("cdip2_d", None)  # 反弹回重心上方→重新武装, 允许下一轮回调机会
+                changed = True
 
     # ③ 趋势转跌: 国际跌≥2% → 持仓当日减仓/清仓; 空仓则提示勿抄底(一次性/日)
     if chg_pct <= -V12_TREND_DN_PCT and v.get("trend_dn_d") != today:
@@ -847,7 +872,7 @@ def main():
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):
             amt = TIER_CASH[min(TIER_CASH, key=lambda b: abs(b - lvl))]
-            extras.append(f"建仓档{lvl:g}已触及, 建议买入约{amt/10000:g}万元")
+            extras.append(f"🛡️崩盘保险档{lvl:g}已触及(极端深跌才到, 非常态机会), 建议买入约{amt/10000:g}万元")
             act = tier_acts[i] if i < len(tier_acts) else "buy768"
             gains.append(gain_estimate(price, act))
             month_progress(st, price, act, calc_est(price, act))
@@ -1136,7 +1161,7 @@ def main():
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
     # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
     v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "⚠️国际趋势转跌", "⚠️趋势回撤", "📊盘中形势变化"))
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化"))
         for e in extras)
     local_only = bool(plan_msg) or v12_only
     if not local_only and worker_alive() is True:

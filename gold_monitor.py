@@ -99,6 +99,12 @@ V19_PANIC_MA_PCT = 8.0      # 恐慌抄底参考: 较MA200深跌约8%(回测持6
 # → 小钱线维持v21双轨(参与感,不指望赚钱); 大钱线升级"多抓": 金叉建仓→持有→死叉或回落20%落袋, 一次机会拿到底。
 V22_TRAIL = 20.0            # 趋势增强仓移动止盈: 从持仓最高价回落≥20%提示落袋(回测全周期均+182/克, 样本4笔)
 V22_TREND_CASH = 40000.0    # 金叉趋势增强仓建议仓位4万(原趋势仓2万放大, 国际强可再加; 仍是低频大机会)
+# ---- v23(12-06 11:10) 国际大涨加速器: 解决"金叉多抓窗口里上涨踏空" ----
+# 验证(报告"国际领先性验证"章节): 国际昨夜涨->国内次日兑现, lag=1相关0.474(无未来函数)。
+# 国际昨夜涨>=2% -> 国内次日开盘买收盘卖: 71笔胜率59%均+0.49%(扣2.8成本); 金叉期55笔均+0.587%、
+#   近年2023+金叉期36笔均+0.925%/胜率72%; 而死叉期仅15笔均+0.162%(打平)。去极值剔5笔仍+0.167%, 随机对照第100百分位。
+# → 只在"金叉期 + 国际昨夜涨>=2%"时提示加速追入趋势增强仓; 死叉期一律不用(追涨送钱)。同一国际K线日只提醒一次。
+V23_INTL_BOOST = 2.0        # 国际昨夜涨幅>=2% 才触发加速器(低于此无正期望)
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -343,7 +349,8 @@ def push_mkt_to_kv(mkt):
         requests.put(
             f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/mkt-dir",
             headers={"Authorization": "Bearer " + tok},
-            data=json.dumps({"d": mkt.get("d"), "up": mkt.get("up")}), timeout=8, verify=CA)
+            data=json.dumps({"d": mkt.get("d"), "up": mkt.get("up"),
+                             "ichg": mkt.get("ichg", 0), "kdate": mkt.get("kdate", "")}), timeout=8, verify=CA)
     except Exception:
         pass
 
@@ -372,8 +379,11 @@ def market_direction(st, now):
         pma_s = sum(cl[-MKT_SLOW - 1:-1]) / MKT_SLOW
         up = ma_f > ma_s
         was_up = mkt.get("up")
+        # v23: 国际昨夜涨幅(最新一根相对前一根收盘), 供加速器判断; 复用cl零额外请求
+        intl_chg = (cl[-1] / cl[-2] - 1) * 100 if len(cl) >= 2 else 0.0
         new = {"d": today, "up": up, "maf": round(ma_f, 1), "mas": round(ma_s, 1),
-               "last": round(cl[-1], 1), "kdate": data[-1].get("date", "")}
+               "last": round(cl[-1], 1), "kdate": data[-1].get("date", ""),
+               "ichg": round(intl_chg, 2)}  # v23: 国际昨夜涨幅%
         st["mkt"] = new
         push_mkt_to_kv(new)  # v20: 同步到KV供Worker方向闸门读取
         if was_up is None:  # 首次建立基线, 不推送
@@ -431,6 +441,35 @@ def gold_position(st, price, now):
                 f"≥{V22_TRAIL:g}%。按回测规则(移动止盈20%全周期均+182元/克, 样本少)此刻平仓兑现, "
                 f"剩余仓位等死叉信号或直接落袋, 别把利润吐回去", True)
     return None, False
+
+
+def intl_boost(st, price, now):
+    """v23国际大涨加速器: 解决"金叉多抓窗口里上涨踏空"。
+    条件(全部满足才出手): ①大盘金叉(mkt.up=True) ②国际昨夜涨>=2% ③同一国际K线日(kdate)未提醒过。
+    死叉期一律静默——回测死叉期追涨均+0.162%打平, 且上周五(死叉+高开低走)追入亏3.1%。
+    触发后建/加趋势增强仓(goldpos), 同一kdate去重防重复推送。"""
+    mkt = st.get("mkt") or {}
+    if not mkt.get("up"):  # 死叉期绝不出手(追涨送钱)
+        return None, False
+    ichg = mkt.get("ichg") or 0.0
+    if ichg < V23_INTL_BOOST:  # 国际昨夜涨幅不够
+        return None, False
+    kdate = mkt.get("kdate", "")
+    boost = st.get("boost") or {}
+    if boost.get("kdate") == kdate:  # 同一国际K线日已提醒过, 防重复
+        return None, False
+    st["boost"] = {"kdate": kdate, "ichg": ichg, "d": now.strftime("%Y-%m-%d")}
+    # 建立趋势增强仓跟踪(若金叉转变时已建则复用; 这里确保有基准)
+    gp = st.get("goldpos") or {}
+    if not (gp.get("up") and gp.get("base")):
+        st["goldpos"] = {"d": now.strftime("%Y-%m-%d"), "up": True,
+                         "base": round(price, 2), "peak": round(price, 2), "note": "国际大涨加速追入"}
+    return (f"🚀国际大涨加速·追入趋势增强仓: 国际昨夜涨{ichg:.2f}%(=国际日K{kdate}收盘), "
+            f"无未来函数回测(国际昨夜涨→国内次日兑现, lag=1相关0.474): 国际涨≥2%时国内次日开盘买收盘卖71笔胜率59%均+0.49%(扣2.8成本), "
+            f"**金叉期更强(55笔均+0.587%, 近年2023+达+0.925%/胜率72%)**——正好是当前多抓窗口。"
+            f"操作: 今日开盘顺势追入趋势增强仓(约{V22_TREND_CASH/10000:g}万, 国际趋势强可再加), "
+            f"建仓后耐心持有, 不要+8就跑; 落袋看死叉或从最高价回落{V22_TRAIL:g}%。"
+            f"注: 同一国际K线日只提醒一次; 死叉期不用此信号(追涨打平/送钱)", True)
 
 
 def v12_signals(price, meta, st, now):
@@ -1136,6 +1175,12 @@ def main():
     except Exception as _e:
         _gp_msg, _gp_changed = None, False
         log(f"GP-SKIP {str(_e)[:60]}")
+    # v23: 国际大涨加速器——金叉+国际昨夜涨>=2%时提示加速追入趋势增强仓(死叉静默, 同一K线日去重)
+    try:
+        _ib_msg, _ib_changed = intl_boost(st, price, now)
+    except Exception as _e:
+        _ib_msg, _ib_changed = None, False
+        log(f"IB-SKIP {str(_e)[:60]}")
     # v17(12-06 09:35): 回测定参——放弃v15的振幅动态公式(回测胜率低+止损2.5过窄被扫),
     # 改用固定 回落7元接/目标+8/止损-5, 且止损用"收盘价确认"(过滤5分钟瞬时刺穿, 回测最优)
     # v19(12-06 10:10) 重大修正: 18年日K验证短平快扣2.8成本后全部状态为负(趋稳-0.42/中间-0.65/动荡-2.44元/克),
@@ -1239,6 +1284,10 @@ def main():
     if _gp_msg:
         extras.append(_gp_msg)
         changed = changed or _gp_changed
+    # v23: 国际大涨加速追入(仅金叉+国际昨夜涨>=2%, 同一K线日去重)
+    if _ib_msg:
+        extras.append(_ib_msg)
+        changed = changed or _ib_changed
 
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
@@ -1335,7 +1384,7 @@ def main():
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
     # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
     v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🛡️短平快已停用", "🎯趋势增强仓"))
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🛡️短平快已停用", "🎯趋势增强仓", "🚀国际大涨加速"))
         for e in extras)
     local_only = bool(plan_msg) or v12_only
     if not local_only and worker_alive() is True:

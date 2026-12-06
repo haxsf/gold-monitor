@@ -61,14 +61,19 @@ V12_DIP_PULLBACK = 3.0     # 趋势吃进: 自日内高点回调3-5元企稳再�
 V12_TRIAL_CASH = 40000.0   # 趋势吃进首笔试探4万(3-5万区间)
 V12_DAY_LIMIT = 3          # 盘中调整提醒每日上限(防轰炸)
 V12_SWING_PCT = 1.5        # 伦敦金盘中较开盘急变≥1.5% → 盘中调整提醒
-# ---- v16(12-06 09:20): 动态重心档 —— 解决静态档位"刻舟求剑"够不着的问题 ----
-# 核心: 机会档锚定滚动重心(近5日收盘均MA5), 随行情上移; 价格较重心回调1.5%/3%企稳即接2万/2万(合计4万趋势仓)
-# 静态四档774/768/762/756降级为"崩盘保险档"仅极端跌破才用; 原v12趋势吃进死锁(折价±2永不满足)由本档取代
-CENTER_MA_DAYS = 5          # 滚动重心=近5日收盘均
-CENTER_DIP1_PCT = 1.5       # 重心档①: 较重心回调1.5%接2万
-CENTER_DIP2_PCT = 3.0       # 重心档②: 较重心回调3%再接2万
-CENTER_CASH_PER_DIP = 20000.0  # 每档2万, 两档合计4万(=趋势试探仓)
-CENTER_REARM = 3.0          # 反弹回重心上方3元 → 重新武装, 下次回调再报
+# ---- v16(12-06 09:20) 动态重心档: 已被v17回测证伪(整周0次机会), 参数废弃仅兼容旧state ----
+CENTER_MA_DAYS = 5          # (废弃)滚动重心=近5日收盘均
+CENTER_DIP1_PCT = 1.5       # (废弃)
+CENTER_DIP2_PCT = 3.0       # (废弃)
+CENTER_CASH_PER_DIP = 20000.0  # (废弃)
+CENTER_REARM = 3.0          # (废弃)
+# ---- v17(12-06 09:35): 回测定参(11-30~12-05逐根5分K, AU0-2元现货口径) ----
+# 机会锚定"日内高点回落"(回测5/6天有效, 远胜MA5的0/6); 参数网格最优: 回落7元接/目标+8/止损5元
+# 关键: 止损用"收盘价确认"而非瞬时刺穿——回测收盘确认下7/5/8组合打平, 瞬时止损则-2元/克
+V17_DIP = 7.0               # 短平快回落触发: 较日内高点回落≥7元
+V17_TARGET = 8.0            # 目标价差+8元
+V17_STOP = 5.0              # 止损价差-5元(收盘价确认, 过滤瞬时刺穿)
+V17_TREND_DIP = 12.0        # 趋势仓机会: 较日内高点回落≥12元接2万
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -314,33 +319,20 @@ def v12_signals(price, meta, st, now):
                       f"国内跟涨在即(现{price:g}/折价{prem:+.1f}元), 关注回调企稳吃进机会, 勿追第一跳")
         changed = True
 
-    # ②v16(12-06) 动态重心档(主力机会): 滚动重心MA5锚定, 较重心回调1.5%/3%企稳即接2万/2万(合计4万趋势仓)
-    #   取代原v12死锁吃进(折价±2 + 回调3-5 三条件叠加=永不触发)。重心随行情每天上移, 不再刻舟求剑等774。
-    #   closes在build_advisory(781行)已更新到当日, 此处直接取近N日收盘算重心
-    cls = [c["c"] for c in st.get("closes", [])[-CENTER_MA_DAYS:] if c.get("c")]
-    if len(cls) >= 2 and HOLDINGS == 0:
-        ma = sum(cls) / len(cls)
-        lvl1 = ma * (1 - CENTER_DIP1_PCT / 100.0)   # 档①接位
-        lvl2 = ma * (1 - CENTER_DIP2_PCT / 100.0)   # 档②接位
-        # 档①: 较重心回调≥1.5%
-        if price <= lvl1 and v.get("cdip1_d") != today:
-            v["cdip1_d"] = today
-            extras.append(f"🎯重心档①(动态机会): 现价{price:g}较近{CENTER_MA_DAYS}日重心{ma:.1f}回调"
-                          f"{(ma-price)/ma*100:.1f}%达{CENTER_DIP1_PCT:g}%。可接约{CENTER_CASH_PER_DIP/10000:g}万"
-                          f"(约{CENTER_CASH_PER_DIP/price:.0f}克), 等5分钟K企稳再接, 止损-3无条件。"
-                          f"重心随行情上移(旧静态774档已不适用于上涨趋势)")
-            changed = True
-        # 档②: 较重心回调≥3%
-        if price <= lvl2 and v.get("cdip2_d") != today:
-            v["cdip2_d"] = today
-            extras.append(f"🎯重心档②(动态机会): 现价{price:g}较重心{ma:.1f}回调{(ma-price)/ma*100:.1f}%达{CENTER_DIP2_PCT:g}%, "
-                          f"可再接约{CENTER_CASH_PER_DIP/10000:g}万(两档合计4万趋势仓), 止损-3无条件")
-            changed = True
-        # 反弹回重心上方→重新武装(下次回调可再报)
-        if price >= ma + CENTER_REARM:
-            if v.get("cdip1_d") or v.get("cdip2_d"):
-                v.pop("cdip1_d", None); v.pop("cdip2_d", None)  # 反弹回重心上方→重新武装, 允许下一轮回调机会
-                changed = True
+    # ②v17(12-06 09:35) 机会识别重构: 回测(11-30~12-05逐根5分K)证明 v16的MA5重心档整周0次机会=失败,
+    #   真正有效的是"日内高点回落"(5/6天有机会)。故废除MA5静态线, 机会统一锚定日内高点回落:
+    #   大回落(≥12元)→ 趋势仓2万; 国际趋势启动叠加→ 再加2万(合计4万)。小回落(7元)→ 短平快3万(见下方主循环)。
+    #   止损用"收盘价确认"(非瞬时刺穿), 宽度5元——回测7/5/8组合在收盘确认下最优(打平, 瞬时止损则-2/克)。
+    dh2 = (st.get("dhigh") or {}).get("h") or price
+    deep_drop = dh2 - price
+    if deep_drop >= V17_TREND_DIP and HOLDINGS == 0 and v.get("deep_d") != today:
+        v["deep_d"] = today
+        extras.append(f"🎯趋势仓机会(大回落): 较今日高{dh2:g}回落{deep_drop:.1f}元(≥{V17_TREND_DIP:g}), 国际"
+                      f"{'趋势向上' if v.get('trend_up_d')==today else '方向待定'}。可接2万"
+                      f"(约{20000/price:.0f}克), 收盘价跌破{price-V17_STOP:g}(止损{V17_STOP:g}元)才离场, 不盯瞬时刺穿")
+        changed = True
+    if price >= dh2 - 1 and v.get("deep_d"):
+        v.pop("deep_d", None); changed = True  # 反弹回日高→重新武装
 
     # ③ 趋势转跌: 国际跌≥2% → 持仓当日减仓/清仓; 空仓则提示勿抄底(一次性/日)
     if chg_pct <= -V12_TREND_DN_PCT and v.get("trend_dn_d") != today:
@@ -996,25 +988,22 @@ def main():
         dhinfo["h"] = price
     if price < dhinfo.get("l", price):
         dhinfo["l"] = price
-    # v15(12-05 21:00): 波动基准=日内实际振幅(元/克); 盘初样本不足(<3元)时回退近5日均振幅×现价
-    # 目标价差=振幅×0.5(clamp 5~12元), 止损价差=振幅×0.25(clamp 3~6元), 盈亏比恒≥2
-    vol = dhinfo["h"] - dhinfo.get("l", price)
-    if vol < 3:
-        amps = [c.get("amp", 0) for c in st.get("closes", [])][-5:]
-        vol = (sum(amps) / len(amps) / 100.0 * price) if amps else 7.0
-    tp_gap = min(12.0, max(5.0, vol * 0.5))
-    sl_gap = min(6.0, max(3.0, vol * 0.25))
+    # v17(12-06 09:35): 回测定参——放弃v15的振幅动态公式(回测胜率低+止损2.5过窄被扫),
+    # 改用固定 回落7元接/目标+8/止损-5, 且止损用"收盘价确认"(过滤5分钟瞬时刺穿, 回测最优)
+    vol = dhinfo["h"] - dhinfo.get("l", price)  # 仅用于展示当日波动, 不再决定参数
+    tp_gap, sl_gap = V17_TARGET, V17_STOP
     # v14(12-05 11:29): 机会驱动, 不锁死2笔——有回落机会就报; 反弹回高点附近重新武装下一笔
     # 风控靠纪律(系统不知实际盈亏): 连亏2笔停手写进文案; 当日≥4笔升级警告防情绪化
     sp = st.get("scalp", {"done": False, "day": today, "cnt": 0})
     if sp.get("day") != today:
         sp = {"done": False, "day": today, "cnt": 0}  # 换日重置笔数
-    if HOLDINGS == 0 and price <= dhinfo["h"] - tp_gap and not sp.get("done"):
+    if HOLDINGS == 0 and price <= dhinfo["h"] - V17_DIP and not sp.get("done"):
         drop = dhinfo["h"] - price
         n = sp.get("cnt", 0) + 1
-        extras.append(f"📍短平快当日第{n}笔: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(今日波动基准{vol:.1f}元)。"
+        extras.append(f"📍短平快当日第{n}笔: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(回测定参7元)。"
                       f"接位≈{price:g}(等5分钟K企稳再接≤3万/约{30000/price:.0f}克), "
-                      f"目标{price+tp_gap:g}卖(约+{tp_gap:g}元), 止损{price-sl_gap:g}无条件(-{sl_gap:g})"
+                      f"目标{price+tp_gap:g}卖(+{tp_gap:g}元), 止损{price-sl_gap:g}(-{sl_gap:g}元,"
+                      f"收盘价跌破才算破位, 不盯瞬时刺穿)"
                       + ("；⚠️连亏2笔立即停手" if n >= 2 else "")
                       + (f"；🚨今日已第{n}笔, 只做有把握的, 别为做而做" if n >= 4 else ""))
         sp["done"] = True
@@ -1161,7 +1150,7 @@ def main():
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
     # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
     v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化"))
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化"))
         for e in extras)
     local_only = bool(plan_msg) or v12_only
     if not local_only and worker_alive() is True:

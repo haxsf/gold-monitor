@@ -9,7 +9,7 @@ const CFG = {
   LOW_NIGHT: 750,     // 晚间下限(兜底默认)
   TIERS: [774, 768, 762, 756], // 建仓档 (12-04 14:30 v10四档: 774接3万/768接9万/762接2万/756极端档4万)
   TIER_CASH: { 774: 30000, 768: 90000, 762: 20000, 756: 40000 },
-  PLAN_FP: "v20261206-0920|空仓|静态四档774/768/762/756降级为崩盘保险档(仅极端); 主力机会=v16动态重心档(近5日均MA5随行情上移, 较重心回调1.5%接2万/3%再接2万, 合计4万趋势仓); 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向+盘中调整+短平快v15动态止盈止损(本地独有,Worker不重复)",
+  PLAN_FP: "v20261206-0935|空仓|静态四档774/768/762/756降级为崩盘保险档(仅极端); 主力机会=v17回测定参(回落7元接短平快3万/回落12元接趋势仓2万, 目标+8止损-5收盘确认); 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向+盘中调整(本地独有,Worker不重复)",
   TP: 803,                    // 止盈参考
   BREAKEVEN: 804.8,           // 留档
   SHORT_TP: 807.8,            // 留档; 空仓时短线分支不生效
@@ -146,13 +146,12 @@ async function monitor(env) {
     if (st.dayHigh !== pH || st.dayLow !== pL) changed = true;
   }
 
-  // 短平快回落提醒(空仓): v15止损止盈随波动动态定——目标=振幅×0.5(clamp5~12), 止损=振幅×0.25(clamp3~6)
-  // 盘初振幅样本不足(<3元)按7元基准处理; 重新逼近高点时重置; 不预测最低点, 只提示回落深度
+  // v17(12-06 09:35)回测定参: 回落7元接/目标+8/止损-5, 止损收盘价确认(过滤瞬时刺穿)
+  // v16的MA5重心档回测整周0次机会已废弃; v15振幅动态公式止损过窄被扫已废弃
   const vol = (st.dayHigh && st.dayLow) ? (st.dayHigh - st.dayLow) : 7;
-  const tpGap = Math.min(12, Math.max(5, vol * 0.5));
-  const slGap = Math.min(6, Math.max(3, vol * 0.25));
-  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - tpGap && !st.scalpDone) {
-    alerts.push(`📍短平快机会: 较今日高点${st.dayHigh}已回落${(st.dayHigh - price).toFixed(1)}元(波动基准${vol.toFixed(1)}元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(约+${tpGap.toFixed(1)}元), 止损${(price - slGap).toFixed(1)}无条件(-${slGap.toFixed(1)})`);
+  const tpGap = 8, slGap = 5;
+  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
+    alerts.push(`📍短平快机会: 较今日高点${st.dayHigh}已回落${(st.dayHigh - price).toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)`);
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
 
@@ -182,7 +181,7 @@ async function monitor(env) {
   // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
   if (st.planFp !== CFG.PLAN_FP) {
     st.planFp = CFG.PLAN_FP; changed = true;
-    alerts.push(`🧭方案已更新(v16动态重心档): 解决"静态档太低够不着"——主力机会改为动态重心档(锚定近5日均价MA5随行情上移, 较重心回调1.5%接2万/3%再接2万, 合计4万); 静态774/768/762/756降级为崩盘保险档(仅极端深跌); 20万备用金v11+v12趋势双向+短平快v15动态止盈止损均不变(本地独有通道执行)`);
+    alerts.push(`🧭方案已更新(v17回测定参): 上周真实5分钟K回测推翻v16重心档(整周0次机会)——机会改锚定"日内高点回落": 回落7元接短平快3万(目标+8止损-5收盘确认), 回落12元接趋势仓2万; 静态四档降级崩盘保险; v12趋势+v11备用金不变(本地独有通道执行)`);
   }
 
   // 建仓档：跌破触发一次，回升 RESET_GAP 重置

@@ -92,6 +92,13 @@ V19_AMP_CALM = 1.5          # 近5日平均振幅<1.5% = 趋稳(短平快唯一�
 V19_AMP_TURB = 2.5          # 近5日平均振幅>=2.5% = 动荡(短平快停用, 该窗口做短平快是送钱)
 V19_SCALP_CASH = 30000.0    # 短平快维持3万(机会性轻仓, 不加大)
 V19_PANIC_MA_PCT = 8.0      # 恐慌抄底参考: 较MA200深跌约8%(回测持60日均+3.46%, 样本少仅作参考不下硬指令)
+# ---- v22(12-06 11:00) 机会增强: 盈利路径搜索(报告"盈利路径搜索"章节)结论 ----
+# 三轮验证(无未来函数/扣2.8/去极值/随机对照): 日内短线与波段放大价差全部为负(稳定亏);
+# 突破追多近3年+16但去极值3笔转负+随机对照第26百分位=过拟合, 不采用;
+# 唯一稳健正期望=金叉建仓持有到死叉平仓(全周期10笔均+63.7/克,近5年2笔均+234/克), 移动止盈20%全周期均+182/克(样本少)。
+# → 小钱线维持v21双轨(参与感,不指望赚钱); 大钱线升级"多抓": 金叉建仓→持有→死叉或回落20%落袋, 一次机会拿到底。
+V22_TRAIL = 20.0            # 趋势增强仓移动止盈: 从持仓最高价回落≥20%提示落袋(回测全周期均+182/克, 样本4笔)
+V22_TREND_CASH = 40000.0    # 金叉趋势增强仓建议仓位4万(原趋势仓2万放大, 国际强可再加; 仍是低频大机会)
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -373,19 +380,57 @@ def market_direction(st, now):
             return None, True
         if up != was_up:  # 方向转变
             if up:
-                return (f"🌍大盘方向转多(金叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})上穿MA{MKT_SLOW}({ma_s:.0f})。"
-                        f"**大钱线(18年回测:择时降回撤45%→33%,超额集中在动荡下跌年)**: 上升趋势确立, "
-                        f"深度回调(趋势仓/四档)可大胆接、持有, 不轻易清仓。注意: 择时长期跑输满仓(272% vs 389%), "
-                        f"它的价值是避险不是多赚; 恐慌抄底(较MA200深跌约{V19_PANIC_MA_PCT:g}%)历史上均+3.46%但样本仅11笔, "
-                        f"只作轻仓参考。短平快受双重闸门约束(大盘金叉+波动趋稳), 两条件都满足才做", True)
+                # v22: 金叉=全年最宝贵的"多抓"窗口, 建立趋势持仓跟踪(基准价由主循环用国内价补记)
+                st["goldpos"] = {"d": today, "up": True, "base": None, "peak": None, "note": "金叉建仓"}
+                return (f"🌍大盘方向转多(金叉)·🎯多抓窗口开启: 伦敦金MA{MKT_FAST}({ma_f:.0f})上穿MA{MKT_SLOW}({ma_s:.0f})。"
+                        f"**这是全年最宝贵的大机会——历史回测金叉建仓持有到死叉, 全周期10笔均+63.7元/克、近5年2笔均+234元/克, "
+                        f"是所有策略里唯一稳健的正期望。**操作: 现在建趋势增强仓(可用趋势仓额度放大到4万, 国际趋势强可再加), "
+                        f"建仓后耐心持有, **不要+8就跑**, 让利润奔跑; 落袋看两个信号: 大盘转死叉 或 从持仓最高价回落{V22_TRAIL:g}%(移动止盈)。"
+                        f"注意: 18年仅约10次机会(平均1.8年一次), 样本有限, 要能扛住中途回撤, 别重仓赌。恐慌抄底(较MA200深跌{V19_PANIC_MA_PCT:g}%)另算极端档", True)
             else:
-                return (f"🌍大盘方向转空(死叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})下穿MA{MKT_SLOW}({ma_s:.0f})。"
-                        f"**大钱线**: 下降趋势确立, 逢反弹减仓/空仓观望, 勿抄底第一跳(2026年此信号躲过10.7%跌幅)。"
-                        f"四档/备用金极端档保留, 等大盘重新转多。此时短平快一律停用(动荡期做短平快回测-2.44元/克)", True)
+                # v22: 死叉=趋势持仓落袋信号
+                gp = st.get("goldpos") or {}
+                had = gp.get("up") and gp.get("base")
+                st["goldpos"] = {"d": today, "up": False, "base": None, "peak": None, "note": "死叉空仓"}
+                msg = (f"🌍大盘方向转空(死叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})下穿MA{MKT_SLOW}({ma_s:.0f})。"
+                       f"**大钱线(2026年此信号躲过10.7%跌幅)**: 上升趋势结束, 空仓观望, 勿抄底第一跳。"
+                       f"等大盘重新转多(下次多抓窗口)。短平快主仓继续停用, 四档/备用金极端档保留")
+                if had:
+                    msg += (f"。🎯**趋势增强仓落袋**: 金叉持仓已随死叉结束, 按回测规则此刻平仓兑现(金叉→死叉持有是全周期唯一稳健正期望路径, "
+                            f"均+63.7元/克), 别把利润又吐回去")
+                return (msg, True)
         return None, True  # 方向未变, 仅更新缓存
     except Exception:
         import traceback; log("MKT-ERR "+traceback.format_exc().replace(chr(10)," | ")[:300])
         return None, False
+
+
+def gold_position(st, price, now):
+    """v22大钱线持仓跟踪: 金叉建仓后记录基准/最高价, 从最高价回落≥V22_TRAIL%提示移动止盈落袋。
+    死叉平仓由market_direction处理。平时静默, 仅"移动止盈触发"低频推送一次, 落袋后清状态防重复。"""
+    gp = st.get("goldpos") or {}
+    if not (gp.get("up") and gp.get("d")):
+        return None, False  # 空仓(死叉)或无持仓, 无事可做
+    # 建仓基准价: 金叉当日由主循环首次补记(国内现货价)
+    if gp.get("base") is None:
+        gp["base"] = round(price, 2); gp["peak"] = round(price, 2)
+        st["goldpos"] = gp
+        return None, True  # 记录基准, 不推送
+    # 更新持仓期最高价
+    if price > gp.get("peak", 0):
+        gp["peak"] = round(price, 2)
+        st["goldpos"] = gp
+        return None, True
+    # 移动止盈: 从最高价回落≥20%
+    peak = gp.get("peak", 0)
+    if peak > 0 and price <= peak * (1 - V22_TRAIL / 100) and not gp.get("trailed"):
+        gp["trailed"] = True
+        gp["up"] = False  # 视为已落袋, 避免重复推送
+        st["goldpos"] = gp
+        return (f"🎯趋势增强仓·移动止盈落袋: 金叉建仓后最高{peak:g}(基准{gp['base']:g}), 现价{price:g}较最高回落"
+                f"≥{V22_TRAIL:g}%。按回测规则(移动止盈20%全周期均+182元/克, 样本少)此刻平仓兑现, "
+                f"剩余仓位等死叉信号或直接落袋, 别把利润吐回去", True)
+    return None, False
 
 
 def v12_signals(price, meta, st, now):
@@ -1085,6 +1130,12 @@ def main():
     except Exception as _e:
         _mkt_msg, _mkt_changed = None, False
         log(f"MKT-SKIP {str(_e)[:60]}")
+    # v22: 大钱线持仓跟踪——金叉建仓后更新最高价, 从最高回落20%提示移动止盈落袋(平时静默)
+    try:
+        _gp_msg, _gp_changed = gold_position(st, price, now)
+    except Exception as _e:
+        _gp_msg, _gp_changed = None, False
+        log(f"GP-SKIP {str(_e)[:60]}")
     # v17(12-06 09:35): 回测定参——放弃v15的振幅动态公式(回测胜率低+止损2.5过窄被扫),
     # 改用固定 回落7元接/目标+8/止损-5, 且止损用"收盘价确认"(过滤5分钟瞬时刺穿, 回测最优)
     # v19(12-06 10:10) 重大修正: 18年日K验证短平快扣2.8成本后全部状态为负(趋稳-0.42/中间-0.65/动荡-2.44元/克),
@@ -1184,6 +1235,10 @@ def main():
     if _mkt_msg:
         extras.append(_mkt_msg)
         changed = changed or _mkt_changed
+    # v22: 趋势增强仓移动止盈落袋(低频)
+    if _gp_msg:
+        extras.append(_gp_msg)
+        changed = changed or _gp_changed
 
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
@@ -1280,7 +1335,7 @@ def main():
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
     # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
     v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🛡️短平快已停用"))
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🛡️短平快已停用", "🎯趋势增强仓"))
         for e in extras)
     local_only = bool(plan_msg) or v12_only
     if not local_only and worker_alive() is True:

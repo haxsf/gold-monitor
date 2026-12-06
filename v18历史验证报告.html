@@ -33,7 +33,7 @@ ul{margin:10px 0 0 20px;font-size:13px;color:#475569} li{margin:6px 0}
 @media(max-width:680px){.grid2{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 
-<h1>v19 双轨策略 · 历史数据验证（含近年复核）</h1>
+<h1>v18→v22 策略验证 · 历史数据全景（含盈利路径搜索）</h1>
 <div class="sub">数据：AU0 日K 2008-01-09 ~ 2026-12-04（4605根，18年）+ 近3年/近5年窗口复核 + 15分钟线35日 + 伦敦金日K10年 ｜ 口径：现货（期货减2元）、扣往返成本2.8元/克、无未来函数、随机对照、去极值稳健性</div>
 
 <div class="card" style="border-top:4px solid #0f172a">
@@ -171,6 +171,43 @@ ul{margin:10px 0 0 20px;font-size:13px;color:#475569} li{margin:6px 0}
 <div class="note">关键现实：一次做对(达到+8)在3万仓也只净赚约190元、1万仓约62元——"赚几百块"在单笔上基本做不到，靠的是累积。而53%胜率意味着约一半笔数是亏的，综合下来金叉窗口每笔-17元、死叉窗口每笔-123元。<b>短平快是负期望的小钱工具，不能当利润来源。</b></div>
 
 <div class="verdict v-ok" style="margin-top:14px">✓ <b>v21 方案（已落地全通道）</b>：尊重用户诉求，短平快拆双轨——①<b>主仓3万</b>继续守双闸门(金叉+趋稳才做),维持纪律性小利; ②新增<b>1万娱乐练习仓</b>,死叉/非趋稳期回落7元也提醒,让你没大机会时能练手赚零花,但每条提醒都<b>明确标注"负期望·练手非盈利·亏了当学费,只用这1万绝不加大仓,连亏2笔停手"</b>。两轨互斥、当天最多一条,不混淆不打扰。资金五套互不占用:主短平快3万/练习仓1万/趋势仓/四档18万/备用金20万。</div>
+
+<div class="card" style="border-top:4px solid #7c3aed">
+<h2>盈利路径搜索（回应"赚一点钱 + 有机会多抓"） <span class="badge b-hl">v22 依据</span></h2>
+<div class="lead">前面所有回测都在测"回落接货"（逆势）。本轮首次系统测了<strong>顺势追涨</strong>与<strong>长持出场</strong>，回答用户"能不能赚一点钱、有机会多抓一点"。三条铁律不变：无未来函数（信号收盘确认、次日开盘进出）、现货口径、扣往返2.8元/克。</div>
+
+<h3 style="margin-top:16px">路径一：日内/波段"赚小钱" —— 全部证伪</h3>
+<table>
+<tr><th class="l">路径</th><th>近3年均净</th><th>近5年均净</th><th>全周期均净</th><th>结论</th></tr>
+<tr><td class="l">短平快 回落7/目标8/止损5/持5日</td><td class="g">-4.15</td><td class="g">-3.41</td><td class="g">-3.08</td><td>稳定亏</td></tr>
+<tr><td class="l">波段 回落20/目标30/止损10/持30日</td><td class="g">-1.73</td><td class="g">-1.12</td><td class="g">-1.93</td><td>放大价差也亏</td></tr>
+<tr><td class="l">金叉期波段 回落20/目标30/持30日</td><td class="r">+3.19</td><td class="r">+3.02</td><td class="g">-0.93</td><td>全周期仍负</td></tr>
+</table>
+<div class="note">把价差从8元放大到30元、持仓拉到30日，成本占比虽降，但胜率同步掉到41–45%，扣成本后依旧为负。金叉期波段近3年看着+3.19，但全周期-0.93、逐年仅5/12年为正（靠2024/2025两年撑），不能作为常态。</div>
+
+<h3 style="margin-top:16px">路径二：突破追多（顺势）—— 看着诱人，实为过拟合</h3>
+<table>
+<tr><th class="l">策略</th><th>近3年</th><th>近5年</th><th>全周期</th></tr>
+<tr><td class="l">突破20日高点/目标30/止损12/持30日(金叉期)</td><td class="r">+16.08</td><td class="r">+9.93</td><td class="r">+1.66</td></tr>
+</table>
+<div class="note">这是唯一近3年两位数正收益的策略，但三重稳健性检验全部亮红灯：<br>
+① <strong>去极值</strong>：56笔均+1.66，剔除最好3笔后转负（<span class="g">-0.47</span>）——靠少数大赢家撑着；<br>
+② <strong>分段</strong>：2008–2015 <span class="g">-2.12</span>、2016–2020 <span class="g">-3.20</span>，只有2021–2026 <span class="r">+9.93</span>，与"近年市场结构已变"吻合但不稳定；<br>
+③ <strong>随机对照</strong>：真实策略位于第26百分位，<strong>不如金叉期随机进场</strong>（随机均值+4.40）。<br>
+→ 结论：过拟合，<strong>不采用</strong>。这也再次说明"靠短线稳定赚小钱"数学上不成立。</div>
+
+<h3 style="margin-top:16px">路径三：金叉顺势持有到死叉 —— 唯一稳健的正期望（"多抓"的答案）</h3>
+<table>
+<tr><th class="l">路径</th><th>笔数</th><th>全周期均净</th><th>关键特征</th></tr>
+<tr><td class="l">金叉买入→死叉平仓</td><td>10</td><td class="r">+63.7/克</td><td>4/7年为正，近5年2笔均+234/克</td></tr>
+<tr><td class="l">金叉买入→移动止盈20%</td><td>4</td><td class="r">+182/克</td><td>样本少，但单笔收益最大</td></tr>
+<tr><td class="l">金叉买入→跌破MA10平仓</td><td>10</td><td class="g">-6.5/克</td><td>出场太敏感，被洗出</td></tr>
+<tr><td class="l">恐慌抄底 较MA200跌8%持60日</td><td>11</td><td class="r">+4.36/克</td><td>64%胜率，近年无机会</td></tr>
+</table>
+<div class="verdict v-ok">找到"多抓"的正解：<strong>金叉确立建仓 → 耐心持有 → 死叉平仓（或移动止盈20%）→ 落袋</strong>。这是所有路径里唯一全周期稳健为正的，收益是日内短线的几十倍。核心不是"抓得勤"，而是"抓一次、拿得住"。但必须诚实：18年只有约10次机会（平均1.8年一次），样本有限，且要能扛住中途回撤。</div>
+
+<div class="verdict v-hl">对 v22 的直接指导：<strong>小钱线维持双轨练习仓不变</strong>（参与感、别指指望它赚钱）；<strong>大钱线从"只避险"升级为"金叉真正出手"——金叉建仓、死叉落袋、中途移动止盈20%，一次机会拿到底</strong>。这样"平时赚一点、有机会多抓"各有其位，且都落在数据支持的方向上。</div>
+</div>
 
 <h2>对 v18 的诚实调整建议</h2>
 <ul>

@@ -9,7 +9,7 @@ const CFG = {
   LOW_NIGHT: 750,     // 晚间下限(兜底默认)
   TIERS: [774, 768, 762, 756], // 建仓档 (12-04 14:30 v10四档: 774接3万/768接9万/762接2万/756极端档4万)
   TIER_CASH: { 774: 30000, 768: 90000, 762: 20000, 756: 40000 },
-  PLAN_FP: "v20261206-0950|空仓|双轨v18: 小钱=短平快v17(回落7接3万目标+8止损-5收盘确认)+趋势仓回落12接2万; 大钱=大盘方向(伦敦金MA50/MA200金叉死叉,10年回测年化9.4%,本地独有低频提醒); 静态四档774/768/762/756崩盘保险; 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向(本地独有,Worker不重复)",
+  PLAN_FP: "v20261206-1010|空仓|双轨v19(18年日K验证修正): 小钱=短平快降级为'仅趋稳期机会性轻仓'(波动闸门:近5日均振幅<1.5%才做,>=2.5%动荡停用; 回落7接3万目标+8止损-5收盘确认; 18年回测全状态扣成本为负,练习仓非利润源); 趋势仓回落12接2万; 大钱=大盘方向(伦敦金MA50/MA200金叉死叉,18年回测择时降回撤45%→33%但跑输满仓,定位避险+极端机会; 本地独有低频提醒); 静态四档774/768/762/756崩盘保险; 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向(本地独有,Worker不重复)",
   TP: 803,                    // 止盈参考
   BREAKEVEN: 804.8,           // 留档
   SHORT_TP: 807.8,            // 留档; 空仓时短线分支不生效
@@ -37,6 +37,20 @@ function fields(txt) {
   return i < 0 || j <= i ? null : txt.slice(i + 1, j).split(",");
 }
 function num(s) { const v = parseFloat(s); return isNaN(v) ? 0 : v; }
+
+// v19(12-06 10:10) 波动状态闸门: 用近5日高低振幅判断趋稳/中间/动荡。
+// 18年日K验证: 短平快扣2.8成本后趋稳-0.42/中间-0.65/动荡-2.44元每克(全负), 动荡期做=送钱。
+// → 只在趋稳窗口允许短平快; 样本不足(hist<3)按保守处理=停用。
+function volState(st) {
+  const amps = (st.hist || []).slice(-5).map(x => {
+    const l = x.l || 0;
+    return l > 0 ? (x.h - x.l) / l * 100 : null;
+  }).filter(a => a !== null);
+  if (amps.length < 3) return { regime: "未知", avg: 0, ok: false };
+  const avg = amps.reduce((a, b) => a + b, 0) / amps.length;
+  const regime = avg < 1.5 ? "趋稳" : (avg >= 2.5 ? "动荡" : "中间");
+  return { regime, avg: Math.round(avg * 100) / 100, ok: true };
+}
 
 // 伦敦金折算 (美元/盎司 -> 元/克)
 async function getConv() {
@@ -147,11 +161,21 @@ async function monitor(env) {
   }
 
   // v17(12-06 09:35)回测定参: 回落7元接/目标+8/止损-5, 止损收盘价确认(过滤瞬时刺穿)
-  // v16的MA5重心档回测整周0次机会已废弃; v15振幅动态公式止损过窄被扫已废弃
-  const vol = (st.dayHigh && st.dayLow) ? (st.dayHigh - st.dayLow) : 7;
+  // v19(12-06 10:10)重大修正: 18年日K+35日分钟线验证短平快扣成本后全状态为负(趋稳-0.42/中间-0.65/动荡-2.44元每克)
+  //   → 加波动状态闸门: 只在趋稳期机会性轻仓, 其余停用。v16重心档/v15振幅公式均已废弃。
   const tpGap = 8, slGap = 5;
-  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
-    alerts.push(`📍短平快机会: 较今日高点${st.dayHigh}已回落${(st.dayHigh - price).toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)`);
+  const vs = volState(st);
+  st.volState = vs;
+  const calm = vs.ok && vs.regime === "趋稳";
+  if (!calm) {
+    // 非趋稳期停用, 换日/换态首次发一条说明, 避免用户疑惑为何不提醒
+    if (st.scalpGateDay !== t.day) {
+      alerts.push(`🛡️短平快已停用(波动闸门): 近5日均振幅${vs.avg.toFixed(2)}%(${vs.regime}窗口)。18年回测此窗口做短平快扣成本后是亏的, 今日不做, 只等四档/大钱线机会。`);
+      st.scalpGateDay = t.day; changed = true;
+    }
+  } else if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
+    const drop = st.dayHigh - price;
+    alerts.push(`📍短平快机会[趋稳窗口·机会性轻仓]: 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)。提示: 18年回测扣2.8成本后接近打平(-0.42/克), 练习仓非利润源, 没把握可不做。`);
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
 
@@ -181,7 +205,7 @@ async function monitor(env) {
   // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
   if (st.planFp !== CFG.PLAN_FP) {
     st.planFp = CFG.PLAN_FP; changed = true;
-    alerts.push(`🧭方案已更新(v18双轨): 两条线并行——①小钱: 短平快回落7元接3万(目标+8止损-5收盘确认)+趋势仓回落12元接2万; ②大钱: 大盘方向(伦敦金MA50/MA200金叉死叉,10年回测年化9.4%,金叉持有多头大胆接/死叉空仓避跌,仅转变时低频提醒); 静态四档崩盘保险+20万备用金v11不变`);
+    alerts.push(`🧭方案已更新(v19·按18年回测修正): 小钱线降级——短平快加波动闸门(仅近5日均振幅<1.5%趋稳期机会性轻仓,≥2.5%动荡期停用; 回落7接3万目标+8止损-5收盘确认; 18年回测全状态扣成本为负,练习仓非利润源)+趋势仓回落12接2万; 大钱线强化——大盘方向(伦敦金MA50/MA200金叉死叉,18年回测择时降回撤45%→33%但跑输满仓272%vs389%,定位避险+极端机会; 恐慌抄底较MA200深跌8%历史均+3.46%但样本仅11笔只作轻仓参考); 静态四档崩盘保险+20万备用金v11不变`);
   }
 
   // 建仓档：跌破触发一次，回升 RESET_GAP 重置

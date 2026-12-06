@@ -1,0 +1,104 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>v18双轨策略历史验证报告</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f1f5f9;color:#1e293b;line-height:1.65;padding:24px 14px}
+.wrap{max-width:1000px;margin:0 auto}
+h1{font-size:26px;font-weight:800;color:#0f172a;letter-spacing:-.5px}
+.sub{color:#64748b;font-size:13px;margin-top:6px}
+.card{background:#fff;border-radius:14px;padding:22px 24px;margin-top:18px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+h2{font-size:18px;font-weight:700;color:#0f172a;margin-bottom:4px;display:flex;align-items:center;gap:9px}
+.badge{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;color:#fff}
+.b-ok{background:#dc2626} .b-no{background:#16a34a} .b-half{background:#d97706}
+.lead{font-size:14px;color:#475569;margin:10px 0 16px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}
+th{background:#f8fafc;color:#475569;font-weight:600;text-align:center;padding:9px 8px;border-bottom:2px solid #e2e8f0;white-space:nowrap}
+td{text-align:center;padding:9px 8px;border-bottom:1px solid #f1f5f9}
+td.l,th.l{text-align:left}
+.r{color:#dc2626;font-weight:700} .g{color:#16a34a;font-weight:700}
+.chart{margin:16px 0 4px}
+.note{background:#f8fafc;border-left:3px solid #94a3b8;padding:10px 14px;font-size:12px;color:#64748b;border-radius:0 8px 8px 0;margin-top:12px}
+.verdict{border-radius:10px;padding:14px 18px;margin-top:14px;font-size:14px;font-weight:600}
+.v-half{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
+.v-no{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.kpi{background:#f8fafc;border-radius:10px;padding:14px;text-align:center}
+.kpi .v{font-size:24px;font-weight:800} .kpi .k{font-size:12px;color:#64748b;margin-top:3px}
+ul{margin:10px 0 0 20px;font-size:13px;color:#475569} li{margin:6px 0}
+.flag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:6px;background:#f1f5f9;color:#475569;margin-left:6px}
+@media(max-width:680px){.grid2{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+
+<h1>v18 双轨策略 · 历史数据验证</h1>
+<div class="sub">数据：AU0 日K 2008-01-09 ~ 2026-12-04（4605根，18年）+ 15分钟线35日 + 伦敦金日K10年 ｜ 口径：现货（期货减2元）、扣往返成本2.8元/克、无未来函数、随机对照</div>
+
+<div class="card" style="border-top:4px solid #0f172a">
+<h2>一句话结论</h2>
+<div class="lead">
+<b>"动荡靠方向避大坑"部分成立</b>——择时在动荡/下跌年份确实显著避险（2013年+25%、2026年+10.7%），恐慌抄底有正期望；
+但<b>"趋稳短平快赚小钱"被数据证伪</b>——短平快在18年日K、35日分钟线、全部参数下，扣2.8元成本后<b>全是亏的</b>。
+大钱的方向对，小钱的钱不好赚。
+</div>
+<div class="grid2">
+<div class="kpi"><div class="v g">-0.42 ~ -2.44</div><div class="k">短平快净利/克（18年，按状态）</div></div>
+<div class="kpi"><div class="v r">+14.9%</div><div class="k">动荡期择时超额（避险有效）</div></div>
+</div>
+</div>
+
+<div class="card">
+<h2>命题一：动荡能不能"赚大钱"？ <span class="badge b-half">部分成立</span></h2>
+<div class="lead">三条铁律核对：无未来函数（信号用T-1、T日执行）✓ ｜ 建仓扣成本 ✓ ｜ 随机对照 ✓</div>
+
+<table><thead><tr><th class="l">策略（18年）</th><th>总收益</th><th>年化</th><th>最大回撤</th><th>交易次数</th><th>成本拖累</th></tr></thead>
+<tbody><tr><td class='l'>买入持有(永远满仓)</td><td>389.2%</td><td>9.5%</td><td>45.0%</td><td>1</td><td>1.8%</td></tr><tr><td class='l'>金叉死叉择时(大钱线)</td><td>272.4%</td><td>7.8%</td><td>32.7%</td><td>10</td><td>9.5%</td></tr><tr><td class='l'>动荡避险·趋稳持有</td><td>401.1%</td><td>9.7%</td><td>49.8%</td><td>17</td><td>17.5%</td></tr></tbody></table>
+<div class="note">关键：择时（+272%）全周期<b>跑输</b>买入持有（+389%），它的价值不在"多赚"而在"少亏"——最大回撤从45%降到32.7%。交易次数仅10次，成本拖累9.5%。</div>
+
+<div class="chart"><b style="font-size:13px;color:#475569">分年度择时超额（红=跑赢买入持有 / 绿=跑输）</b><svg viewBox="0 0 940 300" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto"><line x1="48" y1="214.0" x2="920" y2="214.0" stroke="#e2e8f0" stroke-width="0.6"/><text x="40" y="218.0" text-anchor="end" font-size="11" fill="#64748b">-20</text><line x1="48" y1="176.0" x2="920" y2="176.0" stroke="#e2e8f0" stroke-width="0.6"/><text x="40" y="180.0" text-anchor="end" font-size="11" fill="#64748b">-10</text><line x1="48" y1="138.0" x2="920" y2="138.0" stroke="#94a3b8" stroke-width="1"/><text x="40" y="142.0" text-anchor="end" font-size="11" fill="#64748b">+0</text><line x1="48" y1="100.0" x2="920" y2="100.0" stroke="#e2e8f0" stroke-width="0.6"/><text x="40" y="104.0" text-anchor="end" font-size="11" fill="#64748b">+10</text><line x1="48" y1="62.0" x2="920" y2="62.0" stroke="#e2e8f0" stroke-width="0.6"/><text x="40" y="66.0" text-anchor="end" font-size="11" fill="#64748b">+20</text><rect x="55.8" y="138.0" width="30.3" height="65.0" fill="#16a34a" rx="2"><title>2008: -17.1%</title></rect><text x="70.9" y="286" text-anchor="middle" font-size="10" fill="#64748b">08</text><rect x="101.7" y="138.0" width="30.3" height="65.0" fill="#16a34a" rx="2"><title>2009: -17.1%</title></rect><text x="116.8" y="286" text-anchor="middle" font-size="10" fill="#64748b">09</text><rect x="147.6" y="136.0" width="30.3" height="2.0" fill="#cbd5e1" rx="2"><title>2010: +0.0%</title></rect><text x="162.7" y="286" text-anchor="middle" font-size="10" fill="#64748b">10</text><rect x="193.5" y="136.0" width="30.3" height="2.0" fill="#cbd5e1" rx="2"><title>2011: +0.0%</title></rect><text x="208.6" y="286" text-anchor="middle" font-size="10" fill="#64748b">11</text><rect x="239.4" y="138.0" width="30.3" height="27.4" fill="#16a34a" rx="2"><title>2012: -7.2%</title></rect><text x="254.5" y="286" text-anchor="middle" font-size="10" fill="#64748b">12</text><rect x="285.3" y="42.6" width="30.3" height="95.4" fill="#dc2626" rx="2"><title>2013: +25.1%</title></rect><text x="300.4" y="286" text-anchor="middle" font-size="10" fill="#64748b">13</text><rect x="331.2" y="138.0" width="30.3" height="31.5" fill="#16a34a" rx="2"><title>2014: -8.3%</title></rect><text x="346.3" y="286" text-anchor="middle" font-size="10" fill="#64748b">14</text><rect x="377.1" y="113.3" width="30.3" height="24.7" fill="#dc2626" rx="2"><title>2015: +6.5%</title></rect><text x="392.2" y="286" text-anchor="middle" font-size="10" fill="#64748b">15</text><rect x="423.0" y="138.0" width="30.3" height="70.3" fill="#16a34a" rx="2"><title>2016: -18.5%</title></rect><text x="438.1" y="286" text-anchor="middle" font-size="10" fill="#64748b">16</text><rect x="468.9" y="138.0" width="30.3" height="28.1" fill="#16a34a" rx="2"><title>2017: -7.4%</title></rect><text x="484.0" y="286" text-anchor="middle" font-size="10" fill="#64748b">17</text><rect x="514.7" y="138.0" width="30.3" height="6.1" fill="#16a34a" rx="2"><title>2018: -1.6%</title></rect><text x="529.9" y="286" text-anchor="middle" font-size="10" fill="#64748b">18</text><rect x="560.6" y="136.0" width="30.3" height="2.0" fill="#cbd5e1" rx="2"><title>2019: +0.0%</title></rect><text x="575.8" y="286" text-anchor="middle" font-size="10" fill="#64748b">19</text><rect x="606.5" y="138.0" width="30.3" height="4.9" fill="#16a34a" rx="2"><title>2020: -1.3%</title></rect><text x="621.7" y="286" text-anchor="middle" font-size="10" fill="#64748b">20</text><rect x="652.4" y="118.2" width="30.3" height="19.8" fill="#dc2626" rx="2"><title>2021: +5.2%</title></rect><text x="667.6" y="286" text-anchor="middle" font-size="10" fill="#64748b">21</text><rect x="698.3" y="138.0" width="30.3" height="40.7" fill="#16a34a" rx="2"><title>2022: -10.7%</title></rect><text x="713.5" y="286" text-anchor="middle" font-size="10" fill="#64748b">22</text><rect x="744.2" y="136.0" width="30.3" height="2.0" fill="#cbd5e1" rx="2"><title>2023: +0.0%</title></rect><text x="759.4" y="286" text-anchor="middle" font-size="10" fill="#64748b">23</text><rect x="790.1" y="136.0" width="30.3" height="2.0" fill="#cbd5e1" rx="2"><title>2024: +0.0%</title></rect><text x="805.3" y="286" text-anchor="middle" font-size="10" fill="#64748b">24</text><rect x="836.0" y="136.0" width="30.3" height="2.0" fill="#cbd5e1" rx="2"><title>2025: +0.0%</title></rect><text x="851.2" y="286" text-anchor="middle" font-size="10" fill="#64748b">25</text><rect x="881.9" y="97.3" width="30.3" height="40.7" fill="#dc2626" rx="2"><title>2026: +10.7%</title></rect><text x="897.1" y="286" text-anchor="middle" font-size="10" fill="#64748b">26</text></svg></div>
+<div class="note">择时跑赢的年份高度集中在<b>下跌/动荡年</b>：2013(+25.1%)、2026(+10.7%)、2015(+6.5%)、2021(+5.2%)；在单边上涨年普遍踏空跑输（2016 -18.5%、2008/2009 -17%）。这正是"动荡避险、趋稳踏空"的证据。</div>
+
+<table><thead><tr><th class="l">恐慌抄底（修正版：去重+次日执行，无未来函数）</th><th>笔数</th><th>胜率</th><th>均收益</th><th>中位</th><th>总收益</th></tr></thead>
+<tbody>
+<tr><td class="l">跌破MA200 8% → 持60日</td><td>11</td><td>64%</td><td class="r">+3.46%</td><td class="r">+5.06%</td><td class="r">+38%</td></tr>
+<tr><td class="l">跌破MA200 8% → 持120日</td><td>8</td><td>62%</td><td class="r">+2.86%</td><td class="r">+4.28%</td><td class="r">+23%</td></tr>
+</tbody></table>
+<div class="note">注：早期脚本报"100%胜率、总收益758%"是<b>重复入场+未来函数</b>的假象，已修正。真实数据仍有正期望，但样本仅8-11笔，不能重仓押注。</div>
+
+<div class="verdict v-half">✓ 结论：动荡期的超额来自"空仓避险 + 恐慌抄底"，不是频繁择时。当前大盘空头方向是对的（2026年跌19.8%，择时躲过10.7%）。大钱线应保留，但定位是"避险 + 极端机会出手"，不是天天抓波段。</div>
+</div>
+
+<div class="card">
+<h2>命题二：趋稳能不能靠短平快"赚小钱"？ <span class="badge b-no">证伪</span></h2>
+<div class="lead">短平快=日内高点回落7元接货、目标+8、止损-5（收盘价确认），扣2.8元/克。三种口径交叉验证：</div>
+
+<table><thead><tr><th class="l">① 18年日K · 按前视波动状态</th><th>机会数</th><th>胜率</th><th>净利/克</th></tr></thead>
+<tbody><tr><td class='l'><b>趋稳</b></td><td>71</td><td>54%</td><td class='g'>-0.42</td></tr><tr><td class='l'><b>中间</b></td><td>140</td><td>51%</td><td class='g'>-0.65</td></tr><tr><td class='l'><b>动荡</b></td><td>390</td><td>34%</td><td class='g'>-2.44</td></tr></tbody></table>
+<div class="chart"><svg viewBox="0 0 560 260" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto"><line x1="70" y1="20.0" x2="530" y2="20.0" stroke="#94a3b8" stroke-width="1"/><text x="62" y="24.0" text-anchor="end" font-size="11" fill="#64748b">0</text><line x1="70" y1="85.3" x2="530" y2="85.3" stroke="#e2e8f0" stroke-width="0.6"/><text x="62" y="89.3" text-anchor="end" font-size="11" fill="#64748b">-1</text><line x1="70" y1="150.7" x2="530" y2="150.7" stroke="#e2e8f0" stroke-width="0.6"/><text x="62" y="154.7" text-anchor="end" font-size="11" fill="#64748b">-2</text><line x1="70" y1="216.0" x2="530" y2="216.0" stroke="#e2e8f0" stroke-width="0.6"/><text x="62" y="220.0" text-anchor="end" font-size="11" fill="#64748b">-3</text><rect x="108.3" y="20.0" width="76.7" height="27.4" fill="#16a34a" rx="2"><title>趋稳: -0.42/克</title></rect><text x="146.7" y="63.4" text-anchor="middle" font-size="12" font-weight="bold" fill="#16a34a">-0.42</text><text x="146.7" y="252" text-anchor="middle" font-size="12" fill="#334155">趋稳</text><rect x="261.7" y="20.0" width="76.7" height="42.5" fill="#16a34a" rx="2"><title>中间: -0.65/克</title></rect><text x="300.0" y="78.5" text-anchor="middle" font-size="12" font-weight="bold" fill="#16a34a">-0.65</text><text x="300.0" y="252" text-anchor="middle" font-size="12" fill="#334155">中间</text><rect x="415.0" y="20.0" width="76.7" height="159.4" fill="#16a34a" rx="2"><title>动荡: -2.44/克</title></rect><text x="453.3" y="195.4" text-anchor="middle" font-size="12" font-weight="bold" fill="#16a34a">-2.44</text><text x="453.3" y="252" text-anchor="middle" font-size="12" fill="#334155">动荡</text></svg></div>
+
+<table style="margin-top:16px"><thead><tr><th class="l">② 15分钟线35日 · 参数网格（回落/止盈/止损）</th><th>机会数</th><th>胜率</th><th>净利/克</th></tr></thead>
+<tbody><tr><td class='l'>7/8/5(当前)</td><td>27</td><td>37%</td><td class='g'>-2.4</td></tr><tr><td class='l'>8/8/5</td><td>27</td><td>41%</td><td class='g'>-1.9</td></tr><tr><td class='l'>5/6/3</td><td>29</td><td>41%</td><td class='g'>-2.02</td></tr><tr><td class='l'>10/10/5</td><td>23</td><td>26%</td><td class='g'>-2.64</td></tr><tr><td class='l'>12/12/6</td><td>15</td><td>20%</td><td class='g'>-4.89</td></tr></tbody></table>
+<div class="note">当前7/8/5参数：27笔、37%胜率、均<b>-2.40元/克</b>，3万仓（约38克）累计<b>-2462元</b>。全部参数组合都是亏的， deeper回落（12元）反而更亏——因为接的是下跌趋势中的刀。</div>
+
+<div class="grid2" style="margin-top:14px">
+<div class="kpi"><div class="v g">-2.40</div><div class="k">收盘确认止损</div></div>
+<div class="kpi"><div class="v g">-2.88</div><div class="k">瞬时刺穿止损（更差）</div></div>
+</div>
+<div class="note">v17"止损用收盘确认"的修正<b>有效</b>（少亏0.48元/克），但只是少亏，不改变亏损本质。</div>
+
+<div class="note" style="border-left-color:#dc2626">随机对照（1000次蒙特卡洛）：回落接货累计-64.8/克 vs 随机入场-103.8/克，位于<b>90百分位</b>——说明"回落接货"这个动作比乱接有统计优势，但优势不足以覆盖2.8元成本，绝对收益仍为负。这与之前"55组方向过滤参数全负"的结论一致。</div>
+
+<div class="verdict v-no">✗ 结论：短平快扣成本后不赚钱，且动荡期是"送钱"（-2.44/克）。"看对方向"也救不回来——因为2.8元/克往返成本对8元价差是硬约束，胜率需>26%且毛利要够，实际动荡期胜率仅34%、毛利被止损吃掉。小钱线不应作为盈利工具，最多当作"有纪律的练习"。</div>
+</div>
+
+<div class="card" style="border-top:4px solid #0f172a">
+<h2>对 v18 的诚实调整建议</h2>
+<ul>
+<li><b>大钱线（保留并强化）</b>：定位为"避险 + 极端机会出手"。当前空头方向正确，维持"逢反弹减仓/空仓、勿抄底第一跳"。恐慌抄底改为跌破MA200约8%、持60日、分批，不重仓赌单次。</li>
+<li><b>小钱线（降级）</b>：短平快从"赚钱工具"降为"纪律练习/机会性小仓"。只在趋稳期（前20日年化波动率&lt;约10.6%）、回落实测较深时轻仓试，动荡期直接停用。</li>
+<li><b>成本是硬约束</b>：2.8元/克往返对8元价差，胜率需&gt;26%且不能频繁止损。若坚持短平快，方向是<b>降低频率、放大价差</b>，而不是增加笔数。</li>
+<li><b>最诚实的总结</b>：这轮数据再次印证——短线扣成本后接近打平偏亏，大钱来自"顺方向持有 + 恐慌抄底"，不是高频抓差价。小钱的方向（纪律）要有，但别指望它贡献利润。</li>
+</ul>
+<div class="note" style="margin-top:16px">方法局限：短平快18年用日K近似（日内高低点顺序不可精确还原），35日15分钟线用于校验；黄金期货AU0减2元近似现货，汇率未单独建模；恐慌抄底样本仅8-11笔，统计功效有限。所有结论以"方向性判断"使用，非精确收益承诺。</div>
+</div>
+
+</div></body></html>

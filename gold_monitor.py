@@ -80,6 +80,18 @@ V17_TREND_DIP = 12.0        # 趋势仓机会: 较日内高点回落≥12元接2
 MKT_FAST = 50               # 快线MA50
 MKT_SLOW = 200              # 慢线MA200
 MKT_DIR_DAILY = True        # 每天更新一次大盘方向(避免每分钟拉日K)
+# ---- v19(12-06 10:10) 按18年日K+35日分钟线验证结果修正: 小钱线降级, 大钱线强化 ----
+# 验证铁律: 无未来函数/扣2.8元每克/市场状态分层/随机对照。报告见 /workspace/v18历史验证报告.html
+# ①小钱线被证伪: 短平快扣2.8成本后在18年日K全部状态均为负(趋稳-0.42/中间-0.65/动荡-2.44元每克),
+#   15分钟线7/8/5参数27笔37%胜率累计-2.40元每克(3万仓约-2462元), 全参数网格无一为正。
+#   → 修正: 短平快降级为"仅在趋稳期、机会性轻仓", 动荡/中间期停用(动荡期是送钱), 降频不增笔数。
+# ②大钱线部分成立: 择时18年跑输买入持有(272% vs 389%)但回撤45%→32.7%, 超额集中在动荡下跌年
+#   (2013 +25%/2026 +10.7%); 恐慌抄底(跌破MA200约8%持60日)11笔64%胜率均+3.46%总+38%(有正期望, 样本少)。
+#   → 修正: 大钱线定位="避险+极端机会出手", 不频繁择时; 死叉期明确空仓避跌, 金叉期深度回调才大胆接。
+V19_AMP_CALM = 1.5          # 近5日平均振幅<1.5% = 趋稳(短平快唯一允许窗口)
+V19_AMP_TURB = 2.5          # 近5日平均振幅>=2.5% = 动荡(短平快停用, 该窗口做短平快是送钱)
+V19_SCALP_CASH = 30000.0    # 短平快维持3万(机会性轻仓, 不加大)
+V19_PANIC_MA_PCT = 8.0      # 恐慌抄底参考: 较MA200深跌约8%(回测持60日均+3.46%, 样本少仅作参考不下硬指令)
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -303,6 +315,19 @@ def push_wechat(title, desp):
             pass
     return ok
 
+def market_vol_state(st):
+    """v19(12-06 10:10) 市场波动状态: 用近5日平均振幅判断趋稳/中间/动荡。
+    依据18年日K验证: 短平快在动荡期扣成本后-2.44元/克(送钱), 趋稳期-0.42(最接近打平)。
+    → 短平快只在'趋稳'窗口允许; 动荡/中间期停用。振幅数据来自st['closes'][].amp(系统已维护近10日),
+    样本不足(<3日)时返回None=按保守处理(停用短平快)。无未来函数(只用已收盘日)。"""
+    closes = st.get("closes", [])
+    amps = [c.get("amp") for c in closes[-5:] if isinstance(c.get("amp"), (int, float))]
+    if len(amps) < 3:
+        return {"regime": "未知", "avg": 0.0, "ok": False}
+    avg = sum(amps) / len(amps)
+    regime = "趋稳" if avg < V19_AMP_CALM else ("动荡" if avg >= V19_AMP_TURB else "中间")
+    return {"regime": regime, "avg": round(avg, 2), "ok": True}
+
 def market_direction(st, now):
     """v18大钱线: 伦敦金日K双均线(MA50/MA200)判断大盘方向。10年回测金叉年化9.4%/回撤26%。
     每天更新一次(缓存state['mkt']), 仅金叉/死叉转变时返回提醒, 平时返回None。无未来函数。"""
@@ -334,13 +359,15 @@ def market_direction(st, now):
             return None, True
         if up != was_up:  # 方向转变
             if up:
-                return (f"🌍大盘方向转多(金叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})上穿MA{MKT_SLOW}({ma_s:.0f}), "
-                        f"10年回测此信号年化约9%。**大钱线**: 上升趋势确立, 深度回调(趋势仓/四档)可大胆接、持有, "
-                        f"不轻易清仓; 短平快照常赚小钱", True)
+                return (f"🌍大盘方向转多(金叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})上穿MA{MKT_SLOW}({ma_s:.0f})。"
+                        f"**大钱线(18年回测:择时降回撤45%→33%,超额集中在动荡下跌年)**: 上升趋势确立, "
+                        f"深度回调(趋势仓/四档)可大胆接、持有, 不轻易清仓。注意: 择时长期跑输满仓(272% vs 389%), "
+                        f"它的价值是避险不是多赚; 恐慌抄底(较MA200深跌约{V19_PANIC_MA_PCT:g}%)历史上均+3.46%但样本仅11笔, "
+                        f"只作轻仓参考。短平快仍受波动状态闸门约束, 非趋稳期不做", True)
             else:
                 return (f"🌍大盘方向转空(死叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})下穿MA{MKT_SLOW}({ma_s:.0f})。"
-                        f"**大钱线**: 下降趋势确立, 逢反弹减仓/空仓观望, 勿抄底第一跳; "
-                        f"四档/备用金极端档保留, 等大盘重新转多", True)
+                        f"**大钱线**: 下降趋势确立, 逢反弹减仓/空仓观望, 勿抄底第一跳(2026年此信号躲过10.7%跌幅)。"
+                        f"四档/备用金极端档保留, 等大盘重新转多。此时短平快一律停用(动荡期做短平快回测-2.44元/克)", True)
         return None, True  # 方向未变, 仅更新缓存
     except Exception:
         import traceback; log("MKT-ERR "+traceback.format_exc().replace(chr(10)," | ")[:300])
@@ -1040,20 +1067,35 @@ def main():
         dhinfo["l"] = price
     # v17(12-06 09:35): 回测定参——放弃v15的振幅动态公式(回测胜率低+止损2.5过窄被扫),
     # 改用固定 回落7元接/目标+8/止损-5, 且止损用"收盘价确认"(过滤5分钟瞬时刺穿, 回测最优)
+    # v19(12-06 10:10) 重大修正: 18年日K验证短平快扣2.8成本后全部状态为负(趋稳-0.42/中间-0.65/动荡-2.44元/克),
+    #   15分钟线7/8/5累计-2.40元/克(3万仓-2462元)。→ 加波动状态闸门: 只在'趋稳'期机会性轻仓, 其余停用。
     vol = dhinfo["h"] - dhinfo.get("l", price)  # 仅用于展示当日波动, 不再决定参数
     tp_gap, sl_gap = V17_TARGET, V17_STOP
-    # v14(12-05 11:29): 机会驱动, 不锁死2笔——有回落机会就报; 反弹回高点附近重新武装下一笔
-    # 风控靠纪律(系统不知实际盈亏): 连亏2笔停手写进文案; 当日≥4笔升级警告防情绪化
+    volst = market_vol_state(st)
+    st["volst"] = volst
+    calm = volst.get("ok") and volst.get("regime") == "趋稳"
     sp = st.get("scalp", {"done": False, "day": today, "cnt": 0})
     if sp.get("day") != today:
         sp = {"done": False, "day": today, "cnt": 0}  # 换日重置笔数
-    if HOLDINGS == 0 and price <= dhinfo["h"] - V17_DIP and not sp.get("done"):
+    if not calm:
+        # v19: 非趋稳期停用短平快。首次进入该状态时发一条说明(低频, 换日/换态才重发), 避免用户疑惑
+        tag = "未知" if not volst.get("ok") else volst["regime"]
+        if sp.get("gate_d") != today:
+            extras.append(f"🛡️短平快已停用(波动闸门): 近5日平均振幅{volst.get('avg',0):.2f}%({tag}窗口)。"
+                          f"18年回测此窗口做短平快扣成本后是亏的"
+                          f"({'动能紊乱, 最容易追高杀低' if tag=='动荡' else '胜率不足, 不值得冒成本'}), "
+                          f"今日不做短平快, 只等四档/大钱线机会。")
+            sp["gate_d"] = today
+            changed = True
+    elif HOLDINGS == 0 and price <= dhinfo["h"] - V17_DIP and not sp.get("done"):
         drop = dhinfo["h"] - price
         n = sp.get("cnt", 0) + 1
-        extras.append(f"📍短平快当日第{n}笔: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(回测定参7元)。"
+        extras.append(f"📍短平快当日第{n}笔[趋稳窗口·机会性轻仓]: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(回测定参7元)。"
                       f"接位≈{price:g}(等5分钟K企稳再接≤3万/约{30000/price:.0f}克), "
                       f"目标{price+tp_gap:g}卖(+{tp_gap:g}元), 止损{price-sl_gap:g}(-{sl_gap:g}元,"
-                      f"收盘价跌破才算破位, 不盯瞬时刺穿)"
+                      f"收盘价跌破才算破位, 不盯瞬时刺穿)。"
+                      f"提示: 18年回测短平快扣2.8成本后接近打平(-0.42/克), 这是练习仓不是利润来源, "
+                      f"没把握可不做"
                       + ("；⚠️连亏2笔立即停手" if n >= 2 else "")
                       + (f"；🚨今日已第{n}笔, 只做有把握的, 别为做而做" if n >= 4 else ""))
         sp["done"] = True
@@ -1132,7 +1174,10 @@ def main():
         else:
             trig = f"已跌破{period}下限 {low:g} 元/克" if price < low else None
             if trig and HOLDINGS == 0:
-                trig += "；短平快参考：回落已到位，等5分钟K线企稳后可接≤3万（目标+7元卖、止损-3元，当日限2笔）"
+                if calm:
+                    trig += "；短平快[趋稳窗口·机会性]: 可接≤3万(目标+8/止损-5收盘确认), 非必做, 连亏2笔停手"
+                else:
+                    trig += "；短平快已停用(非趋稳窗口), 只等四档/大钱线机会"
         st["limit"] = lim_now if (lim_now and trig) else (None if not lim_now else st.get("limit"))
         if not lim_now and st.get("limit"):
             st["limit"] = None
@@ -1209,7 +1254,7 @@ def main():
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
     # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
     v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向"))
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🛡️短平快已停用"))
         for e in extras)
     local_only = bool(plan_msg) or v12_only
     if not local_only and worker_alive() is True:

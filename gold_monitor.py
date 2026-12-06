@@ -12,7 +12,7 @@
 用法: python3 gold_monitor.py [--test]   # --test 强制发送一条测试推送验证通道
 环境变量 GOLD_SENDKEY 可覆盖默认SendKey(GitHub Actions使用)
 """
-import sys, os, json, datetime, traceback, base64
+import sys, os, json, datetime, traceback, base64, re
 import time as _time
 
 # 统一时区为北京时间: GitHub Actions 等服务器是UTC时钟, 不修正会导致推送时间差8小时、
@@ -74,6 +74,12 @@ V17_DIP = 7.0               # 短平快回落触发: 较日内高点回落≥7�
 V17_TARGET = 8.0            # 目标价差+8元
 V17_STOP = 5.0              # 止损价差-5元(收盘价确认, 过滤瞬时刺穿)
 V17_TREND_DIP = 12.0        # 趋势仓机会: 较日内高点回落≥12元接2万
+# ---- v18(12-06 09:50) 双轨并行: 小钱=短平快(v17照旧) + 大钱=大盘方向(伦敦金双均线金叉死叉) ----
+# 10年回测: 双均线金叉(MA50>MA200)年化9.4%/最大回撤26%, 远胜单均线择时; 金叉持仓死叉空仓
+# 方向每天更新一次(缓存state), 仅金叉/死叉转变时低频提醒, 平时静默
+MKT_FAST = 50               # 快线MA50
+MKT_SLOW = 200              # 慢线MA200
+MKT_DIR_DAILY = True        # 每天更新一次大盘方向(避免每分钟拉日K)
 DAY_START, DAY_END = 5, 22  # 日间: [5:00, 22:00)
 QUIET_START, QUIET_END = 23, 5  # 深夜窗口 [23:00, 次日5:00): 监测照常, 仅静默"不紧急"的策略类消息; 大事(越限/补仓/止盈/高位回落/盘中大变动)照发
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -296,6 +302,50 @@ def push_wechat(title, desp):
         except Exception:
             pass
     return ok
+
+def market_direction(st, now):
+    """v18大钱线: 伦敦金日K双均线(MA50/MA200)判断大盘方向。10年回测金叉年化9.4%/回撤26%。
+    每天更新一次(缓存state['mkt']), 仅金叉/死叉转变时返回提醒, 平时返回None。无未来函数。"""
+    today = now.strftime("%Y-%m-%d")
+    mkt = st.get("mkt") or {}
+    if mkt.get("d") == today:
+        return None, False  # 今天已更新过
+    try:
+        r = requests.get(
+            "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/"
+            "GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=GC",
+            timeout=12, verify=CA)
+        m = re.search(r"\((.*)\)", r.text, re.S)
+        data = json.loads(m.group(1)) if m else []
+        cl = [float(x["close"]) for x in data if float(x.get("close", 0)) > 0]
+        if len(cl) < MKT_SLOW + 2:
+            return None, False
+        ma_f = sum(cl[-MKT_FAST:]) / MKT_FAST
+        ma_s = sum(cl[-MKT_SLOW:]) / MKT_SLOW
+        # 前一日均线(判断金叉/死叉转变)
+        pma_f = sum(cl[-MKT_FAST - 1:-1]) / MKT_FAST
+        pma_s = sum(cl[-MKT_SLOW - 1:-1]) / MKT_SLOW
+        up = ma_f > ma_s
+        was_up = mkt.get("up")
+        new = {"d": today, "up": up, "maf": round(ma_f, 1), "mas": round(ma_s, 1),
+               "last": round(cl[-1], 1), "kdate": data[-1].get("date", "")}
+        st["mkt"] = new
+        if was_up is None:  # 首次建立基线, 不推送
+            return None, True
+        if up != was_up:  # 方向转变
+            if up:
+                return (f"🌍大盘方向转多(金叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})上穿MA{MKT_SLOW}({ma_s:.0f}), "
+                        f"10年回测此信号年化约9%。**大钱线**: 上升趋势确立, 深度回调(趋势仓/四档)可大胆接、持有, "
+                        f"不轻易清仓; 短平快照常赚小钱", True)
+            else:
+                return (f"🌍大盘方向转空(死叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})下穿MA{MKT_SLOW}({ma_s:.0f})。"
+                        f"**大钱线**: 下降趋势确立, 逢反弹减仓/空仓观望, 勿抄底第一跳; "
+                        f"四档/备用金极端档保留, 等大盘重新转多", True)
+        return None, True  # 方向未变, 仅更新缓存
+    except Exception:
+        import traceback; log("MKT-ERR "+traceback.format_exc().replace(chr(10)," | ")[:300])
+        return None, False
+
 
 def v12_signals(price, meta, st, now):
     """v12(12-05)趋势双向+盘中调整: 国际先行国内跟随, 涨吃进/跌抛出/盘中随形势调整。
@@ -1058,6 +1108,15 @@ def main():
     except Exception as _e:
         log(f"V12-SKIP {str(_e)[:60]}")
 
+    # ---- v18 大钱线: 大盘方向(伦敦金双均线), 仅金叉/死叉转变时低频提醒 ----
+    try:
+        _mkt_msg, _mkt_changed = market_direction(st, now)
+        if _mkt_msg:
+            extras.append(_mkt_msg)
+            changed = changed or _mkt_changed
+    except Exception as _e:
+        log(f"MKT-SKIP {str(_e)[:60]}")
+
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
     save_state(st)
@@ -1150,7 +1209,7 @@ def main():
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
     # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
     v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化"))
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向"))
         for e in extras)
     local_only = bool(plan_msg) or v12_only
     if not local_only and worker_alive() is True:

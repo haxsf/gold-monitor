@@ -22,6 +22,7 @@ td.l,th.l{text-align:left}
 .verdict{border-radius:10px;padding:14px 18px;margin-top:14px;font-size:14px;font-weight:600}
 .v-half{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
 .v-no{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+.b-hl{background:#dbeafe;color:#1e40af;border:1px solid #93c5fd}
 .v-ok{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe}
 h3{margin:18px 0 8px;font-size:15px;color:#1e293b}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
@@ -147,6 +148,18 @@ ul{margin:10px 0 0 20px;font-size:13px;color:#475569} li{margin:6px 0}
 </div>
 
 <div class="card" style="border-top:4px solid #0f172a">
+<h2>v20 新增：大盘方向总闸门（回测发现 v19 的漏洞） <span class="badge b-hl">已修正</span></h2>
+<div class="lead">复核中发现一个被忽略的关键点：v19 的短平快只看"波动闸门"，<b>不看大盘方向</b>。但验证反复证明方向才决定大盈亏——那死叉期做短平快是不是亏得更狠？三窗口回测给出了明确答案。</div>
+
+<table><thead><tr><th class="l">短平快在金叉期 vs 死叉期（趋稳窗口, 7/8/5, 扣2.8/克）</th><th>金叉期</th><th>死叉期</th><th>死叉多亏</th></tr></thead><tbody>
+<tr><td class="l">近3年</td><td>155次 胜率53% 均<span class="g">-0.46</span></td><td>31次 胜率<span class="g">23%</span> 均<span class="g">-3.29</span></td><td class="g">+2.83/克</td></tr>
+<tr><td class="l">近5年</td><td>168次 胜率52% 均<span class="g">-0.48</span></td><td>37次 胜率<span class="g">27%</span> 均<span class="g">-2.95</span></td><td class="g">+2.47/克</td></tr>
+<tr><td class="l">全周期</td><td>215次 胜率54% 均<span class="g">-0.40</span></td><td>65次 胜率<span class="g">40%</span> 均<span class="g">-1.83</span></td><td class="g">+1.44/克</td></tr>
+</tbody></table>
+<div class="note">三个窗口结论完全一致：<b>死叉期做短平快胜率暴跌到 23~40%、均亏 1.83~3.29 元/克</b>，而金叉期接近打平。根因是下跌趋势里"回落接货"接的是下跌中继，反弹到不了 +8 就再度破位。<b>v19 漏掉了这道闸门。</b></div>
+
+<div class="verdict v-ok" style="margin-top:14px">✓ <b>v20 修正（已落地全通道）</b>：短平快改为<b>双重闸门</b>——大盘金叉(方向闸门) + 波动趋稳(波动闸门)，两个都满足才做；死叉期无条件停用。趋势仓经检验金叉死叉差异&lt;0.1元/克，<b>不加</b>方向闸门。大盘方向由本地每天写入 KV 供 Worker 读取，取数失败时保守不停用避免误伤金叉机会。当前大盘空头+波动中间，短平快双闸门停用中。</div>
+
 <h2>对 v18 的诚实调整建议</h2>
 <ul>
 <li><b>大钱线（保留并强化）</b>：定位为"避险 + 极端机会出手"。当前空头方向正确，维持"逢反弹减仓/空仓、勿抄底第一跳"。恐慌抄底改为跌破MA200约8%、持60日、分批，不重仓赌单次。</li>

@@ -328,6 +328,19 @@ def market_vol_state(st):
     regime = "趋稳" if avg < V19_AMP_CALM else ("动荡" if avg >= V19_AMP_TURB else "中间")
     return {"regime": regime, "avg": round(avg, 2), "ok": True}
 
+def push_mkt_to_kv(mkt):
+    """v20: 把当天大盘方向写进CF KV独立key(mkt-dir), 供Worker短平快方向闸门读取。
+    独立key避免与Worker自己的state互相覆盖。失败静默, 不影响本地监测。"""
+    try:
+        tok = open("/workspace/.cf_token").read().strip()
+        requests.put(
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/mkt-dir",
+            headers={"Authorization": "Bearer " + tok},
+            data=json.dumps({"d": mkt.get("d"), "up": mkt.get("up")}), timeout=8, verify=CA)
+    except Exception:
+        pass
+
+
 def market_direction(st, now):
     """v18大钱线: 伦敦金日K双均线(MA50/MA200)判断大盘方向。10年回测金叉年化9.4%/回撤26%。
     每天更新一次(缓存state['mkt']), 仅金叉/死叉转变时返回提醒, 平时返回None。无未来函数。"""
@@ -355,6 +368,7 @@ def market_direction(st, now):
         new = {"d": today, "up": up, "maf": round(ma_f, 1), "mas": round(ma_s, 1),
                "last": round(cl[-1], 1), "kdate": data[-1].get("date", "")}
         st["mkt"] = new
+        push_mkt_to_kv(new)  # v20: 同步到KV供Worker方向闸门读取
         if was_up is None:  # 首次建立基线, 不推送
             return None, True
         if up != was_up:  # 方向转变
@@ -363,7 +377,7 @@ def market_direction(st, now):
                         f"**大钱线(18年回测:择时降回撤45%→33%,超额集中在动荡下跌年)**: 上升趋势确立, "
                         f"深度回调(趋势仓/四档)可大胆接、持有, 不轻易清仓。注意: 择时长期跑输满仓(272% vs 389%), "
                         f"它的价值是避险不是多赚; 恐慌抄底(较MA200深跌约{V19_PANIC_MA_PCT:g}%)历史上均+3.46%但样本仅11笔, "
-                        f"只作轻仓参考。短平快仍受波动状态闸门约束, 非趋稳期不做", True)
+                        f"只作轻仓参考。短平快受双重闸门约束(大盘金叉+波动趋稳), 两条件都满足才做", True)
             else:
                 return (f"🌍大盘方向转空(死叉): 伦敦金MA{MKT_FAST}({ma_f:.0f})下穿MA{MKT_SLOW}({ma_s:.0f})。"
                         f"**大钱线**: 下降趋势确立, 逢反弹减仓/空仓观望, 勿抄底第一跳(2026年此信号躲过10.7%跌幅)。"
@@ -1065,6 +1079,12 @@ def main():
         dhinfo["h"] = price
     if price < dhinfo.get("l", price):
         dhinfo["l"] = price
+    # v20(12-06 10:35): 大盘方向提前更新——短平快方向闸门需要当天最新方向(原在1155行才算,闸门会读到昨天)
+    try:
+        _mkt_msg, _mkt_changed = market_direction(st, now)
+    except Exception as _e:
+        _mkt_msg, _mkt_changed = None, False
+        log(f"MKT-SKIP {str(_e)[:60]}")
     # v17(12-06 09:35): 回测定参——放弃v15的振幅动态公式(回测胜率低+止损2.5过窄被扫),
     # 改用固定 回落7元接/目标+8/止损-5, 且止损用"收盘价确认"(过滤5分钟瞬时刺穿, 回测最优)
     # v19(12-06 10:10) 重大修正: 18年日K验证短平快扣2.8成本后全部状态为负(趋稳-0.42/中间-0.65/动荡-2.44元/克),
@@ -1074,17 +1094,30 @@ def main():
     volst = market_vol_state(st)
     st["volst"] = volst
     calm = volst.get("ok") and volst.get("regime") == "趋稳"
+    # v20(12-06 10:35) 方向总闸门: 三窗口验证死叉期做短平快胜率暴跌(近3年23%)、均-3.29/克(明确送钱),
+    #   金叉期接近打平(-0.46/克)。→ 死叉(大盘空头)期无条件停用短平快, 与波动闸门取"与"。
+    #   大盘方向未知(mkt缺数据)时保守不停用, 避免因取数失败误伤金叉期机会。
+    _mkt = st.get("mkt") or {}
+    mkt_bear = (_mkt.get("d") == today and _mkt.get("up") is False)  # 仅当天明确死叉才停
     sp = st.get("scalp", {"done": False, "day": today, "cnt": 0})
     if sp.get("day") != today:
         sp = {"done": False, "day": today, "cnt": 0}  # 换日重置笔数
-    if not calm:
-        # v19: 非趋稳期停用短平快。首次进入该状态时发一条说明(低频, 换日/换态才重发), 避免用户疑惑
-        tag = "未知" if not volst.get("ok") else volst["regime"]
-        if sp.get("gate_d") != today:
-            extras.append(f"🛡️短平快已停用(波动闸门): 近5日平均振幅{volst.get('avg',0):.2f}%({tag}窗口)。"
-                          f"18年回测此窗口做短平快扣成本后是亏的"
-                          f"({'动能紊乱, 最容易追高杀低' if tag=='动荡' else '胜率不足, 不值得冒成本'}), "
-                          f"今日不做短平快, 只等四档/大钱线机会。")
+    if mkt_bear or not calm:
+        # v20: 死叉期或波动非趋稳期停用短平快。首次进入该状态时发一条说明(低频, 换日/换态才重发), 避免用户疑惑
+        if mkt_bear:
+            reason = (f"🛡️短平快已停用(方向闸门v20): 大盘死叉(伦敦金MA50<MA200, 空头)。"
+                      f"历史回测死叉期做短平快胜率仅23%、均-3.29元/克(近3年, 明确送钱), "
+                      f"今日不做短平快, 只等大钱线避险/四档极端档机会。")
+        else:
+            tag = "未知" if not volst.get("ok") else volst["regime"]
+            reason = (f"🛡️短平快已停用(波动闸门): 近5日平均振幅{volst.get('avg',0):.2f}%({tag}窗口)。"
+                      f"18年回测此窗口做短平快扣成本后是亏的"
+                      f"({'动能紊乱, 最容易追高杀低' if tag=='动荡' else '胜率不足, 不值得冒成本'}), "
+                      f"今日不做短平快, 只等四档/大钱线机会。")
+        gate_key = "bear" if mkt_bear else tag
+        if sp.get("gate_key") != gate_key or sp.get("gate_d") != today:
+            extras.append(reason)
+            sp["gate_key"] = gate_key
             sp["gate_d"] = today
             changed = True
     elif HOLDINGS == 0 and price <= dhinfo["h"] - V17_DIP and not sp.get("done"):
@@ -1151,13 +1184,10 @@ def main():
         log(f"V12-SKIP {str(_e)[:60]}")
 
     # ---- v18 大钱线: 大盘方向(伦敦金双均线), 仅金叉/死叉转变时低频提醒 ----
-    try:
-        _mkt_msg, _mkt_changed = market_direction(st, now)
-        if _mkt_msg:
-            extras.append(_mkt_msg)
-            changed = changed or _mkt_changed
-    except Exception as _e:
-        log(f"MKT-SKIP {str(_e)[:60]}")
+    # v20: market_direction 已提前到短平快之前调用(供方向闸门用当天最新值), 这里只消费其结果, 不重复调用
+    if _mkt_msg:
+        extras.append(_mkt_msg)
+        changed = changed or _mkt_changed
 
     st["tiers"], st["tp"], st["stp"] = tiers, tp_done, stp_done
     st["last_run"] = now.isoformat(timespec="seconds")  # 供下次判断盲区时长
@@ -1174,8 +1204,10 @@ def main():
         else:
             trig = f"已跌破{period}下限 {low:g} 元/克" if price < low else None
             if trig and HOLDINGS == 0:
-                if calm:
+                if calm and not mkt_bear:
                     trig += "；短平快[趋稳窗口·机会性]: 可接≤3万(目标+8/止损-5收盘确认), 非必做, 连亏2笔停手"
+                elif mkt_bear:
+                    trig += "；短平快已停用(大盘死叉), 只等大钱线避险/四档极端档机会"
                 else:
                     trig += "；短平快已停用(非趋稳窗口), 只等四档/大钱线机会"
         st["limit"] = lim_now if (lim_now and trig) else (None if not lim_now else st.get("limit"))

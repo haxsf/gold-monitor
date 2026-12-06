@@ -9,7 +9,7 @@ const CFG = {
   LOW_NIGHT: 750,     // 晚间下限(兜底默认)
   TIERS: [774, 768, 762, 756], // 建仓档 (12-04 14:30 v10四档: 774接3万/768接9万/762接2万/756极端档4万)
   TIER_CASH: { 774: 30000, 768: 90000, 762: 20000, 756: 40000 },
-  PLAN_FP: "v20261206-1010|空仓|双轨v19(18年日K验证修正): 小钱=短平快降级为'仅趋稳期机会性轻仓'(波动闸门:近5日均振幅<1.5%才做,>=2.5%动荡停用; 回落7接3万目标+8止损-5收盘确认; 18年回测全状态扣成本为负,练习仓非利润源); 趋势仓回落12接2万; 大钱=大盘方向(伦敦金MA50/MA200金叉死叉,18年回测择时降回撤45%→33%但跑输满仓,定位避险+极端机会; 本地独有低频提醒); 静态四档774/768/762/756崩盘保险; 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向(本地独有,Worker不重复)",
+  PLAN_FP: "v20261206-1035|空仓|双轨v20(18年+近年数据验证): 小钱=短平快'双重闸门'(方向闸门:死叉期无条件停用,回测死叉胜率23%均-3.29/克送钱; 波动闸门:近5日均振幅<1.5%趋稳才做; 两条件都满足+回落7接3万目标+8止损-5收盘确认; 练习仓非利润源); 趋势仓回落12接2万(不加方向闸门); 大钱=大盘方向(伦敦金MA50/MA200金叉死叉,18年回测择时降回撤45%→33%但跑输满仓,定位避险+极端机会; 方向由本地写KV mkt-dir供Worker读); 静态四档774/768/762/756崩盘保险; 20万备用金v11(<740或756档后<750且跌>=3%); v12趋势双向(本地独有,Worker不重复)",
   TP: 803,                    // 止盈参考
   BREAKEVEN: 804.8,           // 留档
   SHORT_TP: 807.8,            // 留档; 空仓时短线分支不生效
@@ -126,6 +126,10 @@ async function monitor(env) {
 
   let st = {};
   try { st = (await KV.get("state", "json")) || {}; } catch (e) {}
+  // v20: 读本地同步的大盘方向(独立key mkt-dir), 供短平快方向闸门; 读不到=未知, 保守不停用
+  let mktDir = null;
+  try { mktDir = await KV.get("mkt-dir", "json"); } catch (e) {}
+  const mktBear = !!(mktDir && mktDir.d === t.day && mktDir.up === false);
   if (st.day !== t.day) { // 换日: 昨日高低归档进近5日历史, 重置提醒状态（保留 premium/方案指纹/历史区间）
     const prem = st.premium, fp = st.planFp, hist = st.hist || [];
     if (st.dayHigh) {
@@ -163,19 +167,26 @@ async function monitor(env) {
   // v17(12-06 09:35)回测定参: 回落7元接/目标+8/止损-5, 止损收盘价确认(过滤瞬时刺穿)
   // v19(12-06 10:10)重大修正: 18年日K+35日分钟线验证短平快扣成本后全状态为负(趋稳-0.42/中间-0.65/动荡-2.44元每克)
   //   → 加波动状态闸门: 只在趋稳期机会性轻仓, 其余停用。v16重心档/v15振幅公式均已废弃。
+  // v20(12-06 10:35)方向总闸门: 回测死叉期做短平快胜率仅23%、均-3.29元/克(近3年, 明确送钱), 金叉期接近打平。
+  //   → 死叉期无条件停用; 大盘方向未知(mkt-dir读不到)时保守不停用, 避免误伤金叉机会。
   const tpGap = 8, slGap = 5;
   const vs = volState(st);
   st.volState = vs;
   const calm = vs.ok && vs.regime === "趋稳";
-  if (!calm) {
-    // 非趋稳期停用, 换日/换态首次发一条说明, 避免用户疑惑为何不提醒
-    if (st.scalpGateDay !== t.day) {
-      alerts.push(`🛡️短平快已停用(波动闸门): 近5日均振幅${vs.avg.toFixed(2)}%(${vs.regime}窗口)。18年回测此窗口做短平快扣成本后是亏的, 今日不做, 只等四档/大钱线机会。`);
-      st.scalpGateDay = t.day; changed = true;
+  if (mktBear || !calm) {
+    // 死叉期或非趋稳期停用, 换日/换态首次发一条说明, 避免用户疑惑为何不提醒
+    const gateKey = mktBear ? "bear" : vs.regime;
+    if (st.scalpGateKey !== gateKey || st.scalpGateDay !== t.day) {
+      if (mktBear) {
+        alerts.push(`🛡️短平快已停用(方向闸门v20): 大盘死叉(伦敦金MA50<MA200空头)。回测死叉期做短平快胜率仅23%、均-3.29元/克(近3年, 明确送钱), 今日不做, 只等大钱线避险/四档极端档机会。`);
+      } else {
+        alerts.push(`🛡️短平快已停用(波动闸门): 近5日均振幅${vs.avg.toFixed(2)}%(${vs.regime}窗口)。18年回测此窗口做短平快扣成本后是亏的, 今日不做, 只等四档/大钱线机会。`);
+      }
+      st.scalpGateKey = gateKey; st.scalpGateDay = t.day; changed = true;
     }
   } else if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
     const drop = st.dayHigh - price;
-    alerts.push(`📍短平快机会[趋稳窗口·机会性轻仓]: 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)。提示: 18年回测扣2.8成本后接近打平(-0.42/克), 练习仓非利润源, 没把握可不做。`);
+    alerts.push(`📍短平快机会[金叉+趋稳·机会性轻仓]: 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)。提示: 回测此窗口扣2.8成本后接近打平(-0.46/克), 练习仓非利润源, 没把握可不做。`);
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
 
@@ -205,7 +216,7 @@ async function monitor(env) {
   // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
   if (st.planFp !== CFG.PLAN_FP) {
     st.planFp = CFG.PLAN_FP; changed = true;
-    alerts.push(`🧭方案已更新(v19·按18年回测修正): 小钱线降级——短平快加波动闸门(仅近5日均振幅<1.5%趋稳期机会性轻仓,≥2.5%动荡期停用; 回落7接3万目标+8止损-5收盘确认; 18年回测全状态扣成本为负,练习仓非利润源)+趋势仓回落12接2万; 大钱线强化——大盘方向(伦敦金MA50/MA200金叉死叉,18年回测择时降回撤45%→33%但跑输满仓272%vs389%,定位避险+极端机会; 恐慌抄底较MA200深跌8%历史均+3.46%但样本仅11笔只作轻仓参考); 静态四档崩盘保险+20万备用金v11不变`);
+    alerts.push(`🧭方案已更新(v20·按18年+近年数据修正): 小钱线加方向总闸门——短平快须'大盘金叉+波动趋稳'双条件才做(死叉期无条件停用: 回测死叉胜率仅23%均-3.29元/克明确送钱; 趋势仓回落12接2万不受方向闸门约束); 大钱线不变——大盘方向(伦敦金MA50/MA200金叉死叉,择时降回撤45%→33%但跑输满仓,定位避险+极端机会); 静态四档崩盘保险+20万备用金v11不变; 当前大盘空头, 短平快停用中`);
   }
 
   // 建仓档：跌破触发一次，回升 RESET_GAP 重置

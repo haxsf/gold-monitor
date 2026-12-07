@@ -24,11 +24,11 @@ const CFG = {
 };
 // 外部定时触发密钥: 仅允许带正确key的请求执行监测; /health 不需要密钥
 const RUN_KEY = "gold-run-20261207";
-// 12-07 用户校准: 江苏银行APP报价与系统折算价存在漂移偏移(用户报价新→覆盖旧值)
-// 样本1: 系统812.75 -> APP买入814 (+1.25); 样本2(17:14): 系统812.0 -> APP买入814.55 (+2.55)
+// 12-07 用户校准: 江苏银行APP报价与系统折算价的偏移随行情漂移(样本: +1.25/+2.55/+1.2)
+// 取均值+1.7, 误差±1.5; 推送为估算值, 用户以APP实际报价为最终判断; 用户报价新值即覆盖
 const USER_MODE = true;
 const BANK_SPREAD = 2.8;
-const BANK_CAL = { buyOffset: 2.5, sellOffset: -0.3 };  // 二次校准, 偏移随行情漂移±1元属正常
+const BANK_CAL = { buyOffset: 1.7, sellOffset: -1.1 };
 const USER_LEVELS = {
   sellApp: 819, stopApp: 812, buyApp: 809.9, newStopApp: 804.9,
   sellMkt: 819 - BANK_CAL.sellOffset, stopMkt: 812 - BANK_CAL.sellOffset,
@@ -244,8 +244,14 @@ async function monitor(env) {
   // 12-07 用户指定极简提醒: 只看卖出/止损/买入三个价位, 到价即推, 其余静默
   if (USER_MODE) {
     const L = USER_LEVELS;
+    // 提前预警: 估算APP卖出价进入817.5~819缓冲区(偏移漂移±1.5), 提醒用户开始盯APP
+    const estSell = price + BANK_CAL.sellOffset;
+    if (estSell >= 817.5 && estSell < L.sellApp && !st.uSellNear) {
+      alerts.push(`【临近卖出区】估算APP卖出价约${estSell.toFixed(1)}，开始盯APP：卖出价≥819就全部卖出`);
+      st.uSellNear = true; changed = true;
+    } else if (estSell < 816 && st.uSellNear) { st.uSellNear = false; changed = true; }
     if (price >= L.sellMkt && !st.uSell) {
-      alerts.push(`【卖出】江苏银行APP卖出价已到819，剩余全部卖出`);
+      alerts.push(`【卖出】估算APP卖出价${estSell.toFixed(1)}，打开APP核实：卖出价≥819就剩余全部卖出`);
       st.uSell = true; changed = true;
     } else if (price < L.sellMkt - 3 && st.uSell) { st.uSell = false; changed = true; }
     if (price <= L.stopMkt && !st.uStop) {

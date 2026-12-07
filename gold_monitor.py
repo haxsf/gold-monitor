@@ -523,9 +523,12 @@ def v12_signals(price, meta, st, now):
     deep_drop = dh2 - price
     if deep_drop >= V17_TREND_DIP and HOLDINGS == 0 and v.get("deep_d") != today:
         v["deep_d"] = today
-        extras.append(f"🎯趋势仓机会(大回落): 较今日高{dh2:g}回落{deep_drop:.1f}元(≥{V17_TREND_DIP:g}), 国际"
-                      f"{'趋势向上' if v.get('trend_up_d')==today else '方向待定'}。可接2万"
-                      f"(约{20000/price:.0f}克), 收盘价跌破{price-V17_STOP:g}(止损{V17_STOP:g}元)才离场, 不盯瞬时刺穿")
+        extras.append(f"🎯趋势仓2万·接货指令(大回落): 较今日高{dh2:g}已回落{deep_drop:.1f}元(≥{V17_TREND_DIP:g}), "
+                      f"国际{'趋势向上' if v.get('trend_up_d')==today else '方向待定'}。\n"
+                      f"①接: {price-V17_STOP:g}~{price:g}区间分批买入2万(约{20000/price:.0f}克), 现价{price:g}\n"
+                      f"②拿: 不设固定卖价——收盘价不破止损位就拿着; 若国际趋势启动(📈推送)可继续持有看反弹\n"
+                      f"③认错: 今日收盘<{price-V17_STOP:g} → 次日开盘全部卖出(盘中刺穿不算)\n"
+                      f"④限: 接完这2万今天不再加仓; 国际日内跌≥2%当日先减半")
         changed = True
     if price >= dh2 - 1 and v.get("deep_d"):
         v.pop("deep_d", None); changed = True  # 反弹回日高→重新武装
@@ -1228,22 +1231,25 @@ def main():
         drop = dhinfo["h"] - price
         n = sp.get("cnt", 0) + 1
         if main_ok:
-            extras.append(f"📍短平快·主仓当日第{n}笔[金叉+趋稳双闸门]: 较今日高{dhinfo['h']:g}回落{drop:.1f}元(回测定参7元)。"
-                          f"接位≈{price:g}(等5分钟K企稳再接≤3万/约{30000/price:.0f}克), "
-                          f"目标{price+tp_gap:g}卖(+{tp_gap:g}元), 止损{price-sl_gap:g}(-{sl_gap:g}元,"
-                          f"收盘价跌破才算破位, 不盯瞬时刺穿)。"
-                          + ("；⚠️连亏2笔立即停手" if n >= 2 else "")
-                          + (f"；🚨今日已第{n}笔, 只做有把握的, 别为做而做" if n >= 4 else ""))
+            extras.append(
+                f"📍主仓3万·接货指令(当日第{n}笔, 较日高{dhinfo['h']:g}回落{drop:.1f}元)\n"
+                f"①接: 现价{price:g}已到位, 5分钟K不再创新低→买入≤3万(约{30000/price:.0f}克); "
+                f"推送后15分钟不企稳→本笔作废等下一次\n"
+                f"②卖: 涨到{price+tp_gap:g} → 立刻全部卖出(+{tp_gap:g}元)\n"
+                f"③认错: 今日收盘<{price-sl_gap:g} → 次日开盘卖出(盘中刺穿不算, 收盘确认)\n"
+                f"④限: 当天最多再做2笔, 连亏2笔立即停手"
+                + (f"\n🚨今日已第{n}笔, 只做有把握的" if n >= 4 else ""))
         else:
             why = "大盘死叉" if mkt_bear else f"波动{volst.get('regime','未知')}"
-            extras.append(f"🎯娱乐练习仓当日第{n}笔[非盈利·练手]: 当前{why}, 主短平快仓按纪律停用, "
-                          f"但你要的小钱机会来了——单列{FUN_CASH/10000:g}万练习仓(约{FUN_CASH/price:.0f}克), "
-                          f"较今日高{dhinfo['h']:g}回落{drop:.1f}元, 接位≈{price:g}(等5分钟K企稳), "
-                          f"目标{price+tp_gap:g}卖(+{tp_gap:g}元≈+{FUN_CASH/price*tp_gap:.0f}元), "
-                          f"止损{price-sl_gap:g}(-{sl_gap:g}元≈-{FUN_CASH/price*sl_gap:.0f}元, 收盘确认)。"
-                          f"⚠️诚实提醒: 回测此窗口扣2.8成本后是负期望(死叉胜率23%/均-3.29元每克), "
-                          f"你赚的是手感和纪律、不是钱, 亏了当学费; 只用这1万, 绝不追加大仓, 连亏2笔停手。"
-                          + (f"；🚨今日已第{n}笔, 见好就收别恋战" if n >= 3 else ""))
+            extras.append(
+                f"🎯练习仓1万·接货指令(当日第{n}笔, 约{FUN_CASH/price:.0f}克, 当前{why})\n"
+                f"①接: 现价{price:g}已到位(较日高{dhinfo['h']:g}回落{drop:.1f}元), "
+                f"5分钟K不再创新低→买入1万; 推送后15分钟不企稳→本笔作废\n"
+                f"②卖: 涨到{price+tp_gap:g} → 立刻全部卖出(+{tp_gap:g}元≈+{FUN_CASH/price*tp_gap:.0f}元)\n"
+                f"③认错: 今日收盘<{price-sl_gap:g} → 次日开盘卖出, 亏约{FUN_CASH/price*sl_gap:.0f}元封顶\n"
+                f"④限: 只用这1万绝不加大仓, 连亏2笔今天停手"
+                f"(死叉期=负期望, 练手不图赚钱, 亏了当学费)"
+                + (f"\n🚨今日已第{n}笔, 见好就收别恋战" if n >= 3 else ""))
         sp["done"] = True
         sp["cnt"] = n
         changed = True

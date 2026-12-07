@@ -180,10 +180,10 @@ async function monitor(env) {
   if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
     const drop = st.dayHigh - price;
     if (mainOk) {
-      alerts.push(`📍短平快·主仓[金叉+趋稳双闸门]: 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元(回测定参7元)。接位≈${price}(等5分钟K线企稳后接≤3万), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元, 收盘价跌破才算破位, 不盯瞬时刺穿)。`);
+      alerts.push(`📍主仓3万·接货指令(较日高${st.dayHigh}回落${drop.toFixed(1)}元)\n①接: 现价${price}已到位, 5分钟K不再创新低→买入≤3万; 推送后15分钟不企稳→本笔作废\n②卖: 涨到${(price + tpGap).toFixed(1)} → 立刻全部卖出(+${tpGap}元)\n③认错: 今日收盘<${(price - slGap).toFixed(1)} → 次日开盘卖出(盘中刺穿不算)\n④限: 连亏2笔立即停手`);
     } else {
       const why = mktBear ? "大盘死叉" : `波动${vs.regime}`;
-      alerts.push(`🎯娱乐练习仓[非盈利·练手]: 当前${why}, 主短平快仓按纪律停用, 但你要的小钱机会来了——单列1万练习仓(约${(FUN_CASH/price).toFixed(0)}克), 较今日高点${st.dayHigh}已回落${drop.toFixed(1)}元, 接位≈${price}(等5分钟K企稳), 目标${(price + tpGap).toFixed(1)}卖(+${tpGap}元≈+${(FUN_CASH/price*tpGap).toFixed(0)}元), 止损${(price - slGap).toFixed(1)}(-${slGap}元≈-${(FUN_CASH/price*slGap).toFixed(0)}元, 收盘确认)。⚠️诚实提醒: 回测此窗口扣2.8成本后是负期望(死叉胜率23%/均-3.29元每克), 你赚的是手感和纪律、不是钱, 亏了当学费; 只用这1万, 绝不追加大仓, 连亏2笔停手。`);
+      alerts.push(`🎯练习仓1万·接货指令(约${(FUN_CASH/price).toFixed(0)}克, 当前${why})\n①接: 现价${price}已到位(较日高${st.dayHigh}回落${drop.toFixed(1)}元), 5分钟K不再创新低→买入1万; 15分钟不企稳→本笔作废\n②卖: 涨到${(price + tpGap).toFixed(1)} → 立刻全部卖出(+${tpGap}元≈+${(FUN_CASH/price*tpGap).toFixed(0)}元)\n③认错: 今日收盘<${(price - slGap).toFixed(1)} → 次日开盘卖出, 亏约${(FUN_CASH/price*slGap).toFixed(0)}元封顶\n④限: 只用这1万绝不加大仓, 连亏2笔今天停手(死叉期=负期望, 练手不图赚钱)`);
     }
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }

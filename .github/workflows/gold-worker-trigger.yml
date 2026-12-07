@@ -24,8 +24,8 @@ jobs:
         run: |
           set +e
           URLS=(
-            "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev/run?k=gold-run-20261207"
             "https://gold-monitor.haxsfgold.workers.dev/run?k=gold-run-20261207"
+            "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev/run?k=gold-run-20261207"
           )
           for u in "${URLS[@]}"; do
             code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$u")

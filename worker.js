@@ -139,6 +139,7 @@ function tdOpen(t) {
 async function monitor(env) {
   const KV = env.GOLD_STATE;
   const t = bjParts();
+  const alerts = [];
   if (!marketOpen(t)) return "CLOSED " + t.hhmm;
 
   let st = {};
@@ -226,7 +227,6 @@ async function monitor(env) {
   }
 
   const day = t.h >= 5 && t.h < 22;
-  const alerts = [];
 
   // 12-07: 大盘方向转变即推送(金叉/死叉), 并带方案调整说明; 与本地推送靠KV去重防双发
   if (mktDir && typeof mktDir.up === "boolean" && st.mktUp !== undefined && st.mktUp !== mktDir.up) {

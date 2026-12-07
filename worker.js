@@ -124,10 +124,11 @@ function bjParts() {
 }
 function marketOpen(t) {
   const m = t.h * 60 + t.m;
+  // 12-07用户纠正: 实际交易品种=江苏银行积存金, 周一09:00→周六02:00可交易(非上金所日盘)
   if (t.wd === 0) return false;             // 周日全休
-  if (t.wd === 6) return m < 360;           // 周六 6:00 前
-  if (t.wd === 1) return m >= 360;          // 周一 6:00 后
-  return true;                              // 周二~周五全天
+  if (t.wd === 6) return m < 120;           // 周六 02:00 前仍可交易
+  if (t.wd === 1) return m >= 540;          // 周一 09:00 后
+  return true;                              // 周二~周五全天(含夜间)
 }
 function tdOpen(t) {
   const m = t.h * 60 + t.m;

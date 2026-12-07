@@ -944,17 +944,17 @@ def blind_spot_report(st, eff, low, is_day, in_quiet, price, now, td_open=True):
                f"> 补报取伦敦金折算（含内盘溢价{prem:+.1f}元/克），与 Au(T+D) 可能有零星价差，仅用于判断触没触及档位。"))
     return title, desp
 
-# 监测窗口按国际盘(伦敦金/COMEX): 周一 06:00 开盘 → 周六 06:00 收盘(北京时间, 冬令时口径, 含覆盖)
-# 国内 T+D 撮合时段见 td_trading(); 窗口内非撮合时段自动切伦敦金折算, 保证国际异动也能抓到
+# 监测窗口按用户实际交易品种(江苏银行积存金): 周一 09:00 → 周六 02:00 可交易, 其余休市
+# 12-07用户纠正: 银行积存金不同于上金所日盘, 16:00后仍可成交; 非T+D撮合时段自动切伦敦金折算参考
 def market_open(dt):
     wd, t = dt.weekday(), dt.hour * 60 + dt.minute
-    if wd == 6:            # 周日: 国际盘全休
+    if wd == 6:            # 周日: 全休
         return False
-    if wd == 5:            # 周六: 06:00 前仍在(周五夜盘延续), 之后休
-        return t < 360
-    if wd == 0:            # 周一: 06:00 前休(国际盘周一早6点开)
-        return t >= 360
-    return True            # 周二~周五全天
+    if wd == 5:            # 周六: 02:00 前仍可交易(周五夜盘延续), 之后休
+        return t < 120
+    if wd == 0:            # 周一: 09:00 前休(银行开市)
+        return t >= 540
+    return True            # 周二~周五全天(含夜间)
 
 def td_trading(dt):
     """国内 Au(T+D) 撮合时段: 9:00-11:30 / 13:30-15:30 / 20:00-次日2:30(周六2:30止)"""

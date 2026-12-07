@@ -24,12 +24,15 @@ const CFG = {
 };
 // 外部定时触发密钥: 仅允许带正确key的请求执行监测; /health 不需要密钥
 const RUN_KEY = "gold-run-20261207";
-// 12-07 用户澄清: 系统提醒价=市场价/APP买入价; 客户卖出到手=APP卖出价=市场价-2.8
+// 12-07 用户校准: 江苏银行APP报价与系统折算价存在固定偏移(样本: 系统812.75 -> APP买入814/卖出811.2)
+// 因此所有提醒改用APP口径: 卖出/止损=APP卖出价(到手), 买入=APP买入价(成本)
 const USER_MODE = true;
 const BANK_SPREAD = 2.8;
+const BANK_CAL = { buyOffset: 1.25, sellOffset: -1.55 };
 const USER_LEVELS = {
-  sellMkt: 819, stopMkt: 812, buyMkt: 809.9, newStopMkt: 804.9,
-  sellOut: 819 - BANK_SPREAD, stopOut: 812 - BANK_SPREAD, newStopOut: 804.9 - BANK_SPREAD,
+  sellApp: 819, stopApp: 812, buyApp: 809.9, newStopApp: 804.9,
+  sellMkt: 819 - BANK_CAL.sellOffset, stopMkt: 812 - BANK_CAL.sellOffset,
+  buyMkt: 809.9 - BANK_CAL.buyOffset, newStopMkt: 804.9 - BANK_CAL.sellOffset,
 };
 
 const OZ = 31.1035;
@@ -242,15 +245,15 @@ async function monitor(env) {
   if (USER_MODE) {
     const L = USER_LEVELS;
     if (price >= L.sellMkt && !st.uSell) {
-      alerts.push(`【卖出】市场价/APP买入价${price}≥819；APP卖出价到手约${L.sellOut}。按APP卖出价≥${L.sellOut}卖出剩余全部`);
+      alerts.push(`【卖出】江苏银行APP卖出价已到819，剩余全部卖出`);
       st.uSell = true; changed = true;
     } else if (price < L.sellMkt - 3 && st.uSell) { st.uSell = false; changed = true; }
     if (price <= L.stopMkt && !st.uStop) {
-      alerts.push(`【止损卖出】市场价/APP买入价${price}≤812；APP卖出价到手约${L.stopOut}。按APP卖出价≤${L.stopOut}卖出剩余全部`);
+      alerts.push(`【止损卖出】江苏银行APP卖出价已到812，剩余全部卖出`);
       st.uStop = true; changed = true;
     } else if (price > L.stopMkt + 2 && st.uStop) { st.uStop = false; changed = true; }
     if (price <= L.buyMkt && !st.uBuy) {
-      alerts.push(`【买入】APP买入价/市场价≤809.9（${price}），买入1万；之后市场价819【卖出】，市场价破804.9【认错卖出】`);
+      alerts.push(`【买入】江苏银行APP买入价已到809.9，买入1万；APP卖出价819卖出；APP卖出价804.9认错`);
       st.uBuy = true; changed = true;
     } else if (price > L.buyMkt + 3 && st.uBuy) { st.uBuy = false; changed = true; }
   }

@@ -25,8 +25,11 @@ const CFG = {
 // 外部定时触发密钥: 仅允许带正确key的请求执行监测; /health 不需要密钥
 const RUN_KEY = "gold-run-20261207";
 // 12-07 用户指定极简价格表: 只报三个价位(卖出/止损/买入), 覆盖通用回落信号
+// 价差口径(用户确认): 江苏银行卖出价(客户买入) = 银行买入价(客户卖出) + 2.8元
+// sell/stop = 银行买入价(客户卖出用); buy/newStop = 银行卖出价(客户买入用)
 const USER_MODE = true;
 const USER_LEVELS = { sell: 819, stop: 812, buy: 809.9, newStop: 804.9 };
+const BANK_SPREAD = 2.8;
 const OZ = 31.1035;
 const dec = new TextDecoder("utf-8"); // 数字字段为 ASCII，GBK 中文乱码不影响取价
 
@@ -236,15 +239,15 @@ async function monitor(env) {
   // 12-07 用户指定极简提醒: 只看卖出/止损/买入三个价位, 到价即推, 其余静默
   if (USER_MODE) {
     if (price >= USER_LEVELS.sell && !st.uSell) {
-      alerts.push(`【卖出】剩余仓位：现价${price}已到819，全部卖出，只卖不买`);
+      alerts.push(`【卖出】银行买入价≥819(${price})，剩余全部卖出；对应银行卖出价约${(USER_LEVELS.sell + BANK_SPREAD).toFixed(1)}`);
       st.uSell = true; changed = true;
     } else if (price < USER_LEVELS.sell - 3 && st.uSell) { st.uSell = false; changed = true; }
     if (price <= USER_LEVELS.stop && !st.uStop) {
-      alerts.push(`【止损卖出】剩余仓位：现价${price}已跌破812，全部卖出，不等801.6`);
+      alerts.push(`【止损卖出】银行买入价≤812(${price})，剩余全部卖出；对应银行卖出价约${(USER_LEVELS.stop + BANK_SPREAD).toFixed(1)}`);
       st.uStop = true; changed = true;
     } else if (price > USER_LEVELS.stop + 2 && st.uStop) { st.uStop = false; changed = true; }
-    if (price <= USER_LEVELS.buy && st.uStop && !st.uBuy) {
-      alerts.push(`【买入】练习仓1万：现价${price}已到809.9，买入1万；819【卖出】；804.9【认错卖出】；只买1万`);
+    if (price <= USER_LEVELS.buy && !st.uBuy) {
+      alerts.push(`【买入】银行卖出价≤809.9(${price})，买入1万；到银行买入价819【卖出】，跌破804.9【认错卖出】`);
       st.uBuy = true; changed = true;
     } else if (price > USER_LEVELS.buy + 3 && st.uBuy) { st.uBuy = false; changed = true; }
   }

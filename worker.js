@@ -24,6 +24,9 @@ const CFG = {
 };
 // 外部定时触发密钥: 仅允许带正确key的请求执行监测; /health 不需要密钥
 const RUN_KEY = "gold-run-20261207";
+// 12-07 用户指定极简价格表: 只报三个价位(卖出/止损/买入), 覆盖通用回落信号
+const USER_MODE = true;
+const USER_LEVELS = { sell: 819, stop: 812, buy: 809.9, newStop: 804.9 };
 const OZ = 31.1035;
 const dec = new TextDecoder("utf-8"); // 数字字段为 ASCII，GBK 中文乱码不影响取价
 
@@ -156,7 +159,8 @@ async function monitor(env) {
       if (hist.length > 5) hist.shift();
     }
     // 换日重建: cfonline 必须保留, 否则每天凌晨都会重发"上线通知"烧掉免费推送额度
-    st = { premium: prem, day: t.day, tiers: {}, pb: {}, planFp: fp, hist, cfonline: st.cfonline, dayHighInit: false };
+    st = { premium: prem, day: t.day, tiers: {}, pb: {}, planFp: fp, hist, cfonline: st.cfonline, dayHighInit: false,
+           uSell: false, uStop: false, uBuy: false };
   }
   st.day = t.day;
 
@@ -197,7 +201,7 @@ async function monitor(env) {
   st.volState = vs;
   const calm = vs.ok && vs.regime === "趋稳";
   const mainOk = !mktBear && calm;
-  if (CFG.HOLDINGS === 0 && st.dayHighInit && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
+  if (!USER_MODE && CFG.HOLDINGS === 0 && st.dayHighInit && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
     const drop = st.dayHigh - price;
     if (mainOk) {
       alerts.push(`【买入】主仓3万：现价${price}，5分钟K不新低→买入3万；到${(price + tpGap).toFixed(1)}【卖出】；收盘<${(price - slGap).toFixed(1)}【认错卖出】；连亏2笔停`);
@@ -228,6 +232,22 @@ async function monitor(env) {
   }
 
   const day = t.h >= 5 && t.h < 22;
+
+  // 12-07 用户指定极简提醒: 只看卖出/止损/买入三个价位, 到价即推, 其余静默
+  if (USER_MODE) {
+    if (price >= USER_LEVELS.sell && !st.uSell) {
+      alerts.push(`【卖出】剩余仓位：现价${price}已到819，全部卖出，只卖不买`);
+      st.uSell = true; changed = true;
+    } else if (price < USER_LEVELS.sell - 3 && st.uSell) { st.uSell = false; changed = true; }
+    if (price <= USER_LEVELS.stop && !st.uStop) {
+      alerts.push(`【止损卖出】剩余仓位：现价${price}已跌破812，全部卖出，不等801.6`);
+      st.uStop = true; changed = true;
+    } else if (price > USER_LEVELS.stop + 2 && st.uStop) { st.uStop = false; changed = true; }
+    if (price <= USER_LEVELS.buy && st.uStop && !st.uBuy) {
+      alerts.push(`【买入】练习仓1万：现价${price}已到809.9，买入1万；819【卖出】；804.9【认错卖出】；只买1万`);
+      st.uBuy = true; changed = true;
+    } else if (price > USER_LEVELS.buy + 3 && st.uBuy) { st.uBuy = false; changed = true; }
+  }
 
   // 12-07: 大盘方向转变即推送(金叉/死叉), 并带方案调整说明; 与本地推送靠KV去重防双发
   if (mktDir && typeof mktDir.up === "boolean" && st.mktUp !== undefined && st.mktUp !== mktDir.up) {

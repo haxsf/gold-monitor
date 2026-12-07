@@ -262,10 +262,15 @@ async function monitor(env) {
     } else if (price > L.nearStopMkt + 2 && st.uNearStop) { st.uNearStop = false; changed = true; }
     if (price <= L.stopMkt && !st.uStop) {
       alerts.push(`【止损卖出】估算APP卖出价${estSell.toFixed(1)}，打开APP核实：卖出价≤812就剩余全部卖出`);
-      st.uStop = true; changed = true;
+      st.uStop = true; st.stopDay = t.day; changed = true;  // 记录止损日, 当日买入信号作废(防反手扳本)
     } else if (price > L.stopMkt + 2 && st.uStop) { st.uStop = false; changed = true; }
     if (price <= L.buyMkt && !st.uBuy) {
-      alerts.push(`【买入】江苏银行APP买入价已到809.9，买入1万；APP卖出价819卖出；APP卖出价804.9认错`);
+      // 今日刚止损: 买入信号虽触发但明确说明"别买"(反手买回=扳本心态, 死叉期接飞刀)
+      if (st.stopDay === t.day) {
+        alerts.push(`【买入到价·今日别买】APP买入价已到809.9，但你今天刚止损——反手买回是扳本心态，且金价在下跌途中，别执行；明天若站稳809不再新低，再考虑买1万`);
+      } else {
+        alerts.push(`【买入】江苏银行APP买入价已到809.9，买入1万；APP卖出价819卖出；APP卖出价804.9认错`);
+      }
       st.uBuy = true; changed = true;
     } else if (price > L.buyMkt + 3 && st.uBuy) { st.uBuy = false; changed = true; }
 

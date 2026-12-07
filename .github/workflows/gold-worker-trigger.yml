@@ -1,0 +1,39 @@
+name: gold-worker-external-trigger
+
+# 2026-12-07: CF Cron 平台侧失效，改为 GitHub Actions 作为独立于沙箱的外部心跳。
+# 两条错峰 cron（平均约 2.5 分钟一次）调用 Cloudflare Worker 的 /run 接口；
+# Worker 内部 KV 去重，重复调用不会重复推送。GitHub Actions 不依赖本地沙箱休眠。
+
+on:
+  schedule:
+    - cron: "1-59/5 * * * *"
+    - cron: "3-59/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: gold-worker-external-trigger
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 调用云端监测 Worker（双 URL 容灾）
+        shell: bash
+        run: |
+          set +e
+          URLS=(
+            "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev/run?k=gold-run-20261207"
+            "https://gold-monitor.haxsfgold.workers.dev/run?k=gold-run-20261207"
+          )
+          for u in "${URLS[@]}"; do
+            code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$u")
+            body=$(head -c 220 /tmp/worker.out 2>/dev/null)
+            echo "$(date -u +%FT%TZ) $u -> HTTP $code | $body"
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+          done
+          echo "all worker endpoints failed"
+          exit 1

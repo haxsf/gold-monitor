@@ -1,5 +1,6 @@
 // 金价实时监测 Cloudflare Worker
-// 每分钟 Cron 触发一次，7×24 不休眠；状态存 KV 去重；推送 Server 酱到微信。
+// 7×24 由外部定时器(WorkBuddy automation / GitHub Actions / cron-job)调用 /run；
+// 原每分钟 Cron 只作兼容备用(平台侧已失效)。状态存 KV 去重；推送 Server 酱到微信。
 // 判断规则与本地 gold_monitor.py 保持一致。
 
 const CFG = {
@@ -21,6 +22,8 @@ const CFG = {
   PULLBACK_PCT: 0.8,          // 高位回落阈值(v9收紧更快锁利)
   RESET_GAP: 3.0,             // 状态重置价差
 };
+// 外部定时触发密钥: 仅允许带正确key的请求执行监测; /health 不需要密钥
+const RUN_KEY = "gold-run-20261207";
 const OZ = 31.1035;
 const dec = new TextDecoder("utf-8"); // 数字字段为 ASCII，GBK 中文乱码不影响取价
 
@@ -357,6 +360,13 @@ async function monitor(env) {
 export default {
   async scheduled(ctrl, env, ctx) { ctx.waitUntil(monitor(env).then(r => console.log(r))); },
   async fetch(req, env, ctx) {
+    const u = new URL(req.url);
+    if (u.pathname === "/health") {
+      return new Response("OK " + new Date().toISOString(), { headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
+    if (u.pathname === "/run" && u.searchParams.get("k") !== RUN_KEY) {
+      return new Response("FORBIDDEN", { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
     let r;
     try { r = await monitor(env); }
     catch (e) { r = "ERROR " + (e && e.stack || e); }

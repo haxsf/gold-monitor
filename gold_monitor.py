@@ -1250,24 +1250,13 @@ def main():
         n = sp.get("cnt", 0) + 1
         if main_ok:
             extras.append(
-                f"📍主仓3万·接货指令(当日第{n}笔, 较日高{dhinfo['h']:g}回落{drop:.1f}元)\n"
-                f"①接: 现价{price:g}已到位, 5分钟K不再创新低→买入≤3万(约{30000/price:.0f}克); "
-                f"推送后15分钟不企稳→本笔作废等下一次\n"
-                f"②卖: 涨到{price+tp_gap:g} → 立刻全部卖出(+{tp_gap:g}元)\n"
-                f"③认错: 今日收盘<{price-sl_gap:g} → 次日开盘卖出(盘中刺穿不算, 收盘确认)\n"
-                f"④限: 当天最多再做2笔, 连亏2笔立即停手"
-                + (f"\n🚨今日已第{n}笔, 只做有把握的" if n >= 4 else ""))
+                f"📍主仓3万：现价{price:g}到位(第{n}笔)，5分钟K不新低就买3万；"
+                f"{price+tp_gap:g}卖；收盘<{price-sl_gap:g}认错；连亏2笔停")
         else:
             why = "大盘死叉" if mkt_bear else f"波动{volst.get('regime','未知')}"
             extras.append(
-                f"🎯练习仓1万·接货指令(当日第{n}笔, 约{FUN_CASH/price:.0f}克, 当前{why})\n"
-                f"①接: 现价{price:g}已到位(较日高{dhinfo['h']:g}回落{drop:.1f}元), "
-                f"5分钟K不再创新低→买入1万; 推送后15分钟不企稳→本笔作废\n"
-                f"②卖: 涨到{price+tp_gap:g} → 立刻全部卖出(+{tp_gap:g}元≈+{FUN_CASH/price*tp_gap:.0f}元)\n"
-                f"③认错: 今日收盘<{price-sl_gap:g} → 次日开盘卖出, 亏约{FUN_CASH/price*sl_gap:.0f}元封顶\n"
-                f"④限: 只用这1万绝不加大仓, 连亏2笔今天停手"
-                f"(死叉期=负期望, 练手不图赚钱, 亏了当学费)"
-                + (f"\n🚨今日已第{n}笔, 见好就收别恋战" if n >= 3 else ""))
+                f"🎯练习仓1万：现价{price:g}到位({why},第{n}笔)，5分钟K不新低就买1万；"
+                f"{price+tp_gap:g}卖；收盘<{price-sl_gap:g}认错；只买1万")
         sp["done"] = True
         sp["cnt"] = n
         changed = True
@@ -1299,11 +1288,10 @@ def main():
 
     # ---- 回升到804提醒(空仓): 用户要求, 触发一次; 回落到801以下重新武装 ----
     rb = st.get("rebound804", False)
-    if HOLDINGS == 0 and price >= 804 and not rb:
-        extras.append(f"📈回升提醒: 金价已回升到{price:g}(≥804), 从791止损位反弹{price-791:g}元")
+    if HOLDINGS == 0 and price >= 806 and not rb:
         rb = True
-        changed = True
-    elif price < 801 and rb:
+        changed = True  # 单纯回升不推送, 避免无操作提示刷屏
+    elif price < 803 and rb:
         rb = False
         changed = True
     st["rebound804"] = rb
@@ -1388,15 +1376,14 @@ def main():
     # 注意: 空仓时超上限 trig 置空(卖出类噪音), 此时不应推送——必须按 trig 判断而非 threshold_hit
     if trig:
         title = f"金价提醒:{price:g}元/克 {trig}"
-        desp = f"**当前金价:** {price:g} 元/克（{source}）\n\n**时间:** {now.strftime('%H:%M')}\n\n**触发:** {trig}"
+        desp = f"{trig}"
         if extras:
             title += "(含档位)"
-            desp += "\n\n**同时触及:** " + "；".join(extras)
-        desp += tail
+            desp += "\n" + "\n".join(extras[:2])
+        desp += f"\n\n金价{price:g}（{source}）· {now.strftime('%H:%M')}"
     elif extras:
         title = f"金价提醒:{extras[0]} 现价{price:g}"
-        desp = (f"**当前金价:** {price:g} 元/克（{source}）\n\n**时间:** {now.strftime('%H:%M')}\n\n"
-                + "\n\n".join(f"**{e}**" for e in extras)) + tail
+        desp = "\n".join(extras[:2]) + f"\n\n金价{price:g}（{source}）· {now.strftime('%H:%M')}"
     elif advisory or notice or plan_msg:
         if plan_msg and not advisory and not notice:
             title = "金价方案调整提醒" if plan_bad is False else "金价方案校验异常"

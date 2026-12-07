@@ -155,7 +155,7 @@ async function monitor(env) {
       if (hist.length > 5) hist.shift();
     }
     // 换日重建: cfonline 必须保留, 否则每天凌晨都会重发"上线通知"烧掉免费推送额度
-    st = { premium: prem, day: t.day, tiers: {}, pb: {}, planFp: fp, hist, cfonline: st.cfonline };
+    st = { premium: prem, day: t.day, tiers: {}, pb: {}, planFp: fp, hist, cfonline: st.cfonline, dayHighInit: false };
   }
   st.day = t.day;
 
@@ -174,7 +174,8 @@ async function monitor(env) {
   // 维护当日高低(首次初始化或创新高/新低才写KV, 每天仅几次写入), 供换日归档进近5日历史
   // 注意: 夜盘时接口的high/low字段不更新(停留在白盘), 必须用实时价一并纳入追踪
   if (!st.dayHigh) {
-    st.dayHigh = Math.max(q.high, price); st.dayLow = Math.min(q.low, price); changed = true;
+    st.dayHigh = Math.max(q.high, price); st.dayLow = Math.min(q.low, price);
+    st.dayHighInit = true; changed = true;  // 首次建高低点只做基线, 当日不触发回落信号(防冷启动误报)
   } else {
     const pH = st.dayHigh, pL = st.dayLow;
     st.dayHigh = Math.max(pH, q.high, price);
@@ -195,22 +196,21 @@ async function monitor(env) {
   st.volState = vs;
   const calm = vs.ok && vs.regime === "趋稳";
   const mainOk = !mktBear && calm;
-  if (CFG.HOLDINGS === 0 && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
+  if (CFG.HOLDINGS === 0 && st.dayHighInit && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
     const drop = st.dayHigh - price;
     if (mainOk) {
-      alerts.push(`📍主仓3万·接货指令(较日高${st.dayHigh}回落${drop.toFixed(1)}元)\n①接: 现价${price}已到位, 5分钟K不再创新低→买入≤3万; 推送后15分钟不企稳→本笔作废\n②卖: 涨到${(price + tpGap).toFixed(1)} → 立刻全部卖出(+${tpGap}元)\n③认错: 今日收盘<${(price - slGap).toFixed(1)} → 次日开盘卖出(盘中刺穿不算)\n④限: 连亏2笔立即停手`);
+      alerts.push(`📍主仓3万：现价${price}到位，5分钟K不新低就买3万；${(price + tpGap).toFixed(1)}卖；收盘<${(price - slGap).toFixed(1)}认错；连亏2笔停`);
     } else {
       const why = mktBear ? "大盘死叉" : `波动${vs.regime}`;
-      alerts.push(`🎯练习仓1万·接货指令(约${(FUN_CASH/price).toFixed(0)}克, 当前${why})\n①接: 现价${price}已到位(较日高${st.dayHigh}回落${drop.toFixed(1)}元), 5分钟K不再创新低→买入1万; 15分钟不企稳→本笔作废\n②卖: 涨到${(price + tpGap).toFixed(1)} → 立刻全部卖出(+${tpGap}元≈+${(FUN_CASH/price*tpGap).toFixed(0)}元)\n③认错: 今日收盘<${(price - slGap).toFixed(1)} → 次日开盘卖出, 亏约${(FUN_CASH/price*slGap).toFixed(0)}元封顶\n④限: 只用这1万绝不加大仓, 连亏2笔今天停手(死叉期=负期望, 练手不图赚钱)`);
+      alerts.push(`🎯练习仓1万：现价${price}到位(${why})，5分钟K不新低就买1万；${(price + tpGap).toFixed(1)}卖；收盘<${(price - slGap).toFixed(1)}认错；只买1万`);
     }
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }
 
   // 回升到804提醒(空仓): 用户要求价格回升到804时告知; 触发一次, 回落到801以下重新武装
-  if (CFG.HOLDINGS === 0 && price >= 804 && !st.rebound804) {
-    alerts.push(`📈回升提醒: 金价已回升到${price}(≥804), 从791止损位反弹${(price-791).toFixed(1)}元`);
-    st.rebound804 = true; changed = true;
-  } else if (price < 801 && st.rebound804) { st.rebound804 = false; changed = true; }
+  if (CFG.HOLDINGS === 0 && price >= 806 && !st.rebound804) {
+    st.rebound804 = true; changed = true;  // 单纯回升不推送, 避免无操作提示刷屏
+  } else if (price < 803 && st.rebound804) { st.rebound804 = false; changed = true; }
 
   // 越限/止盈随实际行情自适应(12-02 13:37): 此前5日高低区间 ± 缓冲(约0.8%, 至少3元); 晚间下限另放宽10元
   let HIGH = CFG.HIGH, LOWD = CFG.LOW_DAY, LOWn = CFG.LOW_NIGHT, TP = CFG.TP;
@@ -232,17 +232,18 @@ async function monitor(env) {
   if (mktDir && typeof mktDir.up === "boolean" && st.mktUp !== undefined && st.mktUp !== mktDir.up) {
     const toUp = mktDir.up;
     alerts.push(toUp
-      ? `🌍大盘方向转多(金叉)·多抓窗口开启: 趋势增强仓4万可建(持有到死叉或回落20%落袋), 不要+8就跑; 国际大涨加速器(夜涨≥2%)进入戒备`
-      : `🌍大盘方向转空(死叉): 趋势增强仓若持有按规则落袋兑现; 空仓观望勿抄底; 主仓短平快停用(练习仓轨保留)`);
+      ? `🌍转金叉：可建趋势仓4万，持有到死叉或回落20%卖，不要+8就跑`
+      : `🌍转死叉：趋势仓落袋，空仓勿抄底；主仓停用，仅留1万练习仓`);
     st.mktUp = mktDir.up; changed = true;
   } else if (mktDir && typeof mktDir.up === "boolean" && st.mktUp === undefined) {
     st.mktUp = mktDir.up; changed = true;  // 首次建立基线不推送
   }
 
   // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
+  const hadFp = st.planFp;
   if (st.planFp !== CFG.PLAN_FP) {
     st.planFp = CFG.PLAN_FP; changed = true;
-    alerts.push(`🧭方案已更新(v23·国际大涨加速): 回应"上涨空仓踏空"——新增国际大涨加速器(本地独有): 仅金叉期且国际昨夜涨≥2%时,提示开盘顺势追入趋势增强仓(无未来函数回测:国际昨夜涨→国内次日兑现,lag=1相关0.474; 国际涨≥2%国内次日71笔胜率59%均+0.49%,金叉期近年36笔均+0.925%/胜率72%); 死叉期绝不用此信号(追涨打平/送钱),同一国际K线日只提醒一次; 小钱线双轨短平快不变(主仓3万守双闸门+1万练习仓); 大钱线金叉建仓持有到死叉/移动止盈20%落袋; 当前大盘空头,等下次金叉多抓窗口`);
+    if (hadFp) alerts.push(`🧭方案已更新v23：当前死叉，空仓等金叉；小钱只做1万练习仓`);
   }
 
   // 建仓档：跌破触发一次，回升 RESET_GAP 重置
@@ -348,7 +349,7 @@ async function monitor(env) {
     if (lp && lp.key === dedupeKey && nowS - lp.t < 1200) return "DUP-SKIP " + price;
     await KV.put("last_push", JSON.stringify({ t: nowS, key: dedupeKey }));
   } catch (e) {}
-  const desp = `**当前金价:** ${price} 元/克（${q.src}）\n\n**时间:** ${t.hhmm}（北京时间）\n\n**触发:** ${alerts.join("；")}\n\n**来源:** Cloudflare 云函数 7×24 实时监测\n\n> 云端与本地可能各有一次提醒，重复请忽略。`;
+  const desp = `${alerts.slice(0, 2).join("\n")}\n\n金价 ${price}（${q.src}）· ${t.hhmm}`;
   try {
     const body = new URLSearchParams();
     body.set("title", title); body.set("desp", desp);

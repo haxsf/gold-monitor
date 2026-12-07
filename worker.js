@@ -24,11 +24,11 @@ const CFG = {
 };
 // 外部定时触发密钥: 仅允许带正确key的请求执行监测; /health 不需要密钥
 const RUN_KEY = "gold-run-20261207";
-// 12-07 用户校准: 江苏银行APP报价与系统折算价存在固定偏移(样本: 系统812.75 -> APP买入814/卖出811.2)
-// 因此所有提醒改用APP口径: 卖出/止损=APP卖出价(到手), 买入=APP买入价(成本)
+// 12-07 用户校准: 江苏银行APP报价与系统折算价存在漂移偏移(用户报价新→覆盖旧值)
+// 样本1: 系统812.75 -> APP买入814 (+1.25); 样本2(17:14): 系统812.0 -> APP买入814.55 (+2.55)
 const USER_MODE = true;
 const BANK_SPREAD = 2.8;
-const BANK_CAL = { buyOffset: 1.25, sellOffset: -1.55 };
+const BANK_CAL = { buyOffset: 2.5, sellOffset: -0.3 };  // 二次校准, 偏移随行情漂移±1元属正常
 const USER_LEVELS = {
   sellApp: 819, stopApp: 812, buyApp: 809.9, newStopApp: 804.9,
   sellMkt: 819 - BANK_CAL.sellOffset, stopMkt: 812 - BANK_CAL.sellOffset,

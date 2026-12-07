@@ -211,6 +211,17 @@ async function monitor(env) {
   const day = t.h >= 5 && t.h < 22;
   const alerts = [];
 
+  // 12-07: 大盘方向转变即推送(金叉/死叉), 并带方案调整说明; 与本地推送靠KV去重防双发
+  if (mktDir && typeof mktDir.up === "boolean" && st.mktUp !== undefined && st.mktUp !== mktDir.up) {
+    const toUp = mktDir.up;
+    alerts.push(toUp
+      ? `🌍大盘方向转多(金叉)·多抓窗口开启: 趋势增强仓4万可建(持有到死叉或回落20%落袋), 不要+8就跑; 国际大涨加速器(夜涨≥2%)进入戒备`
+      : `🌍大盘方向转空(死叉): 趋势增强仓若持有按规则落袋兑现; 空仓观望勿抄底; 主仓短平快停用(练习仓轨保留)`);
+    st.mktUp = mktDir.up; changed = true;
+  } else if (mktDir && typeof mktDir.up === "boolean" && st.mktUp === undefined) {
+    st.mktUp = mktDir.up; changed = true;  // 首次建立基线不推送
+  }
+
   // 方案校验: 方案指纹与上轮不同(调参/部署) → 推送一次新方案(12-02 12:09新增需求)
   if (st.planFp !== CFG.PLAN_FP) {
     st.planFp = CFG.PLAN_FP; changed = true;

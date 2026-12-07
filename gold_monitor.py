@@ -394,11 +394,13 @@ def market_direction(st, now):
         pma_s = sum(cl[-MKT_SLOW - 1:-1]) / MKT_SLOW
         up = ma_f > ma_s
         was_up = mkt.get("up")
+        # 12-07: 均线距离(金叉临近预警用), gap=-8.9表示MA50低于MA200 8.9%
+        gap = round((ma_f - ma_s) / ma_s * 100, 1)
         # v23: 国际昨夜涨幅(最新一根相对前一根收盘), 供加速器判断; 复用cl零额外请求
         intl_chg = (cl[-1] / cl[-2] - 1) * 100 if len(cl) >= 2 else 0.0
         new = {"d": today, "up": up, "maf": round(ma_f, 1), "mas": round(ma_s, 1),
                "last": round(cl[-1], 1), "kdate": data[-1].get("date", ""),
-               "ichg": round(intl_chg, 2)}  # v23: 国际昨夜涨幅%
+               "ichg": round(intl_chg, 2), "gap": gap}  # v23: 国际昨夜涨幅%; gap=均线距离
         st["mkt"] = new
         push_mkt_to_kv(new)  # v20: 同步到KV供Worker方向闸门读取
         if was_up is None:  # 首次建立基线, 不推送
@@ -424,6 +426,14 @@ def market_direction(st, now):
                     msg += (f"。🎯**趋势增强仓落袋**: 金叉持仓已随死叉结束, 按回测规则此刻平仓兑现(金叉→死叉持有是全周期唯一稳健正期望路径, "
                             f"均+63.7元/克), 别把利润又吐回去")
                 return (msg, True)
+        # 12-07新增: 金叉临近预警(死叉期且MA50距MA200不足2%), 每天最多一次, 提前把方案切到"待命"
+        if not up and gap > -2.0 and mkt.get("near_d") != today:
+            new["near_d"] = today
+            st["mkt"] = new
+            push_mkt_to_kv(new)
+            return (f"🌍大盘接近金叉·多抓窗口临近: MA{MKT_FAST}({ma_f:.0f})距MA{MKT_SLOW}({ma_s:.0f})仅{abs(gap):.1f}%。"
+                    f"方案预调整(待命, 不动作): ①金叉确认即建趋势增强仓4万 ②国际大涨加速器(金叉+夜涨≥2%)进入戒备 "
+                    f"③短线额度留足。金叉正式确认时另发专项推送", True)
         return None, True  # 方向未变, 仅更新缓存
     except Exception:
         import traceback; log("MKT-ERR "+traceback.format_exc().replace(chr(10)," | ")[:300])
@@ -1212,6 +1222,14 @@ def main():
     vol = dhinfo["h"] - dhinfo.get("l", price)  # 仅用于展示当日波动, 不再决定参数
     tp_gap, sl_gap = V17_TARGET, V17_STOP
     volst = market_vol_state(st)
+    # 12-07新增: 波动状态切换推送——趋稳/中间/动荡转变即通知, 并同步说明方案自动调整结果
+    _prev_volst = st.get("volst") or {}
+    if _prev_volst.get("regime") and volst.get("regime") != _prev_volst.get("regime"):
+        _adj = {"趋稳": "主仓短平快闸门开启(还差大盘金叉), 回落7接3万激活; 练习仓轨收回",
+                "中间": "主仓短平快停用, 仅1万练习仓轨活跃",
+                "动荡": "短平快全面停用(含练习仓), 大振幅期只认四档/备用金/止损, 警惕扫损"}.get(volst.get("regime"), "")
+        extras.append(f"🌍波动状态转变: {_prev_volst.get('regime')}→{volst.get('regime')}"
+                      f"(近5日均振幅{volst.get('avg')}%), 方案已自动调整: {_adj}")
     st["volst"] = volst
     calm = volst.get("ok") and volst.get("regime") == "趋稳"
     # v20(12-06 10:35) 方向总闸门: 三窗口验证死叉期做短平快胜率暴跌(近3年23%)、均-3.29/克(明确送钱),
@@ -1411,7 +1429,7 @@ def main():
     # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
     # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
     v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🛡️短平快已停用", "🎯趋势增强仓", "🚀国际大涨加速"))
+        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🌍波动状态转变", "🌍大盘接近金叉", "🛡️短平快已停用", "🎯趋势增强仓", "🚀国际大涨加速"))
         for e in extras)
     local_only = bool(plan_msg) or v12_only
     if not local_only and worker_alive() is True:

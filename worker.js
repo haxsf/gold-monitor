@@ -24,17 +24,14 @@ const CFG = {
 };
 // 外部定时触发密钥: 仅允许带正确key的请求执行监测; /health 不需要密钥
 const RUN_KEY = "gold-run-20261207";
-// 12-07 用户指定极简价格表: 只报三个价位(卖出/止损/买入), 覆盖通用回落信号
-// 价差口径(用户确认): 银行卖出价(客户买入,≈市场价) - 2.8 = 银行买入价(客户卖出)
-// 因此: 卖出/止损的"用户价"是银行买入价, 系统触发必须换算成市场价(+2.8); 买入价就是银行卖出价(市场价)
+// 12-07 用户澄清: 系统提醒价=市场价/APP买入价; 客户卖出到手=APP卖出价=市场价-2.8
 const USER_MODE = true;
 const BANK_SPREAD = 2.8;
 const USER_LEVELS = {
-  sellBankBuy: 819, stopBankBuy: 812,      // 用户看APP银行买入价(到手价)
-  buyBankSell: 809.9, newStopBankSell: 804.9, // 用户看APP银行卖出价(买入成交价)
-  sellMkt: 819 + BANK_SPREAD, stopMkt: 812 + BANK_SPREAD,
-  buyMkt: 809.9, newStopMkt: 804.9,
+  sellMkt: 819, stopMkt: 812, buyMkt: 809.9, newStopMkt: 804.9,
+  sellOut: 819 - BANK_SPREAD, stopOut: 812 - BANK_SPREAD, newStopOut: 804.9 - BANK_SPREAD,
 };
+
 const OZ = 31.1035;
 const dec = new TextDecoder("utf-8"); // 数字字段为 ASCII，GBK 中文乱码不影响取价
 
@@ -245,15 +242,15 @@ async function monitor(env) {
   if (USER_MODE) {
     const L = USER_LEVELS;
     if (price >= L.sellMkt && !st.uSell) {
-      alerts.push(`【卖出】市场价/银行卖出价已到${price}，对应银行买入价约${L.sellBankBuy}（你到手价）。按APP买入价≥${L.sellBankBuy}卖出剩余全部`);
+      alerts.push(`【卖出】市场价/APP买入价${price}≥819；APP卖出价到手约${L.sellOut}。按APP卖出价≥${L.sellOut}卖出剩余全部`);
       st.uSell = true; changed = true;
     } else if (price < L.sellMkt - 3 && st.uSell) { st.uSell = false; changed = true; }
     if (price <= L.stopMkt && !st.uStop) {
-      alerts.push(`【止损卖出】市场价/银行卖出价已到${price}，对应银行买入价约${L.stopBankBuy}。按APP买入价≤${L.stopBankBuy}卖出剩余全部`);
+      alerts.push(`【止损卖出】市场价/APP买入价${price}≤812；APP卖出价到手约${L.stopOut}。按APP卖出价≤${L.stopOut}卖出剩余全部`);
       st.uStop = true; changed = true;
     } else if (price > L.stopMkt + 2 && st.uStop) { st.uStop = false; changed = true; }
     if (price <= L.buyMkt && !st.uBuy) {
-      alerts.push(`【买入】银行卖出价/市场价≤${L.buyBankSell}（${price}），买入1万；之后APP买入价到${L.sellBankBuy}【卖出】，银行卖出价破${L.newStopBankSell}【认错卖出】`);
+      alerts.push(`【买入】APP买入价/市场价≤809.9（${price}），买入1万；之后市场价819【卖出】，市场价破804.9【认错卖出】`);
       st.uBuy = true; changed = true;
     } else if (price > L.buyMkt + 3 && st.uBuy) { st.uBuy = false; changed = true; }
   }

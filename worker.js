@@ -199,10 +199,10 @@ async function monitor(env) {
   if (CFG.HOLDINGS === 0 && st.dayHighInit && st.dayHigh && price <= st.dayHigh - 7 && !st.scalpDone) {
     const drop = st.dayHigh - price;
     if (mainOk) {
-      alerts.push(`📍主仓3万：现价${price}到位，5分钟K不新低就买3万；${(price + tpGap).toFixed(1)}卖；收盘<${(price - slGap).toFixed(1)}认错；连亏2笔停`);
+      alerts.push(`【买入】主仓3万：现价${price}，5分钟K不新低→买入3万；到${(price + tpGap).toFixed(1)}【卖出】；收盘<${(price - slGap).toFixed(1)}【认错卖出】；连亏2笔停`);
     } else {
       const why = mktBear ? "大盘死叉" : `波动${vs.regime}`;
-      alerts.push(`🎯练习仓1万：现价${price}到位(${why})，5分钟K不新低就买1万；${(price + tpGap).toFixed(1)}卖；收盘<${(price - slGap).toFixed(1)}认错；只买1万`);
+      alerts.push(`【买入】练习仓1万：现价${price}(${why})，5分钟K不新低→买入1万；到${(price + tpGap).toFixed(1)}【卖出】；收盘<${(price - slGap).toFixed(1)}【认错卖出】；只买1万`);
     }
     st.scalpDone = true; changed = true;
   } else if (price >= st.dayHigh - 1 && st.scalpDone) { st.scalpDone = false; changed = true; }

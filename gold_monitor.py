@@ -1250,13 +1250,13 @@ def main():
         n = sp.get("cnt", 0) + 1
         if main_ok:
             extras.append(
-                f"📍主仓3万：现价{price:g}到位(第{n}笔)，5分钟K不新低就买3万；"
-                f"{price+tp_gap:g}卖；收盘<{price-sl_gap:g}认错；连亏2笔停")
+                f"【买入】主仓3万：现价{price:g}(第{n}笔)，5分钟K不新低→买入3万；"
+                f"到{price+tp_gap:g}【卖出】；收盘<{price-sl_gap:g}【认错卖出】；连亏2笔停")
         else:
             why = "大盘死叉" if mkt_bear else f"波动{volst.get('regime','未知')}"
             extras.append(
-                f"🎯练习仓1万：现价{price:g}到位({why},第{n}笔)，5分钟K不新低就买1万；"
-                f"{price+tp_gap:g}卖；收盘<{price-sl_gap:g}认错；只买1万")
+                f"【买入】练习仓1万：现价{price:g}({why},第{n}笔)，5分钟K不新低→买入1万；"
+                f"到{price+tp_gap:g}【卖出】；收盘<{price-sl_gap:g}【认错卖出】；只买1万")
         sp["done"] = True
         sp["cnt"] = n
         changed = True

@@ -268,6 +268,16 @@ async function monitor(env) {
       alerts.push(`【买入】江苏银行APP买入价已到809.9，买入1万；APP卖出价819卖出；APP卖出价804.9认错`);
       st.uBuy = true; changed = true;
     } else if (price > L.buyMkt + 3 && st.uBuy) { st.uBuy = false; changed = true; }
+
+    // 方案档位状态机: 价格穿越关键区间导致方案方向改变时, 明确推一条"方案调整"; 首次建基线静默防冷启动误报
+    const zone = estSell >= L.sellApp ? "HIGH" : (estSell >= L.stopApp ? "MID" : "LOW");
+    const ZONE_TXT = {
+      HIGH: "📋方案调整：进卖出区(卖出价≥819)——有仓全部卖出，无仓别追",
+      MID:  "📋方案调整：回持有区(812~819)——有仓持有等819、破812止损；无仓等回落",
+      LOW:  "📋方案调整：进风控区(卖出价≤812)——有仓破位止损离场；空仓观望，别接飞刀",
+    };
+    if (st.zone !== undefined && st.zone !== zone) alerts.push(ZONE_TXT[zone]);
+    if (st.zone !== zone) { st.zone = zone; changed = true; }
   }
 
   // 12-07: 大盘方向转变即推送(金叉/死叉), 并带方案调整说明; 与本地推送靠KV去重防双发

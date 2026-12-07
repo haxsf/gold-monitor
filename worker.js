@@ -32,6 +32,7 @@ const BANK_CAL = { buyOffset: 1.7, sellOffset: -1.1 };
 const USER_LEVELS = {
   sellApp: 819, stopApp: 812, buyApp: 809.9, newStopApp: 804.9,
   sellMkt: 819 - BANK_CAL.sellOffset, stopMkt: 812 - BANK_CAL.sellOffset,
+  nearStopMkt: 815 - BANK_CAL.sellOffset,   // 临近止损预警: APP卖出价~815先喊盯盘, 补急跌偏移漂移
   buyMkt: 809.9 - BANK_CAL.buyOffset, newStopMkt: 804.9 - BANK_CAL.sellOffset,
 };
 
@@ -254,8 +255,13 @@ async function monitor(env) {
       alerts.push(`【卖出】估算APP卖出价${estSell.toFixed(1)}，打开APP核实：卖出价≥819就剩余全部卖出`);
       st.uSell = true; changed = true;
     } else if (price < L.sellMkt - 3 && st.uSell) { st.uSell = false; changed = true; }
+    // 临近止损预警: 急跌时APP比折算价快1-2元, 提前在~815喊用户盯盘, 防止损推送滞后
+    if (price <= L.nearStopMkt && !st.uNearStop && !st.uStop) {
+      alerts.push(`【临近止损·盯盘】估算APP卖出价约815，已逼近812止损线，打开APP盯住：卖出价≤812立刻全部卖出`);
+      st.uNearStop = true; changed = true;
+    } else if (price > L.nearStopMkt + 2 && st.uNearStop) { st.uNearStop = false; changed = true; }
     if (price <= L.stopMkt && !st.uStop) {
-      alerts.push(`【止损卖出】江苏银行APP卖出价已到812，剩余全部卖出`);
+      alerts.push(`【止损卖出】估算APP卖出价${estSell.toFixed(1)}，打开APP核实：卖出价≤812就剩余全部卖出`);
       st.uStop = true; changed = true;
     } else if (price > L.stopMkt + 2 && st.uStop) { st.uStop = false; changed = true; }
     if (price <= L.buyMkt && !st.uBuy) {

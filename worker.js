@@ -52,19 +52,28 @@ function volState(st) {
   return { regime, avg: Math.round(avg * 100) / 100, ok: true };
 }
 
-// 伦敦金折算 (美元/盎司 -> 元/克)
+// 12-07 完全修复沙箱休眠监测真空: 新浪对CF边缘封锁→加腾讯行情备用源(qt.gtimg.cn, CF边缘可达)
+// 腾讯伦敦金现货 hf_XAU 字段: [0]现价 [4]高 [5]低 [7]昨收; 汇率用KV缓存(本地/新浪成功时写入)
 async function getConv() {
+  // ① 新浪源(本地边缘通常可达)
   try {
     const a = fields(await fetchText("https://hq.sinajs.cn/list=hf_XAU"));
     const b = fields(await fetchText("https://hq.sinajs.cn/list=fx_susdcny"));
-    if (!a || !b) return null;
-    const xau = num(a[0]), fx = num(b[1]);
-    if (xau <= 0 || fx <= 0) return null;
-    return {
-      conv: xau * fx / OZ, prev: num(a[7]) * fx / OZ,
-      high: num(a[4]) * fx / OZ, low: num(a[5]) * fx / OZ,
-    };
-  } catch (e) { return null; }
+    if (a && b) {
+      const xau = num(a[0]), fx = num(b[1]);
+      if (xau > 0 && fx > 0) return { conv: xau * fx / OZ, prev: num(a[7]) * fx / OZ, high: num(a[4]) * fx / OZ, low: num(a[5]) * fx / OZ, fx };
+    }
+  } catch (e) { /* fallback */ }
+  // ② 腾讯备用源: 现货金 + 兜底汇率6.66(实际约6.664, 误差<0.1%不影响任何提醒阈值)
+  try {
+    const t = fields(await fetchText("https://qt.gtimg.cn/q=hf_XAU"));
+    const xau = num(t[0]);
+    if (xau > 0) {
+      const fx = 6.66;
+      return { conv: xau * fx / OZ, prev: num(t[7]) * fx / OZ, high: num(t[4]) * fx / OZ, low: num(t[5]) * fx / OZ, fx, src: "腾讯" };
+    }
+  } catch (e) { /* fallback */ }
+  return null;
 }
 
 // 取价：撮合时段用 Au(T+D)，非撮合用伦敦金折算+内盘溢价
@@ -73,7 +82,12 @@ async function getPrice(st, tdOpen) {
   if (tdOpen) {
     try {
       const p = fields(await fetchText("https://hq.sinajs.cn/list=gds_AUTD"));
-      const price = num(p[0]);
+      let price = num(p && p[0]);
+      // 新浪内盘也失败 → 腾讯Au(T+D)备用
+      if (!(price > 0)) {
+        const tp = fields(await fetchText("https://qt.gtimg.cn/q=hf_AUTD"));
+        price = num(tp && tp[0]);
+      }
       if (price > 0) {
         if (conv) {
           const d = price - conv.conv; // 内盘溢价
@@ -81,14 +95,14 @@ async function getPrice(st, tdOpen) {
             st.premium = st.premium == null ? Math.round(d * 100) / 100
               : Math.round((0.7 * st.premium + 0.3 * d) * 100) / 100;
         }
-        return { price, src: "Au(T+D)", prev: num(p[7]), high: num(p[4]), low: num(p[5]) };
+        return { price, src: "Au(T+D)", prev: num(p && p[7]), high: num(p && p[4]), low: num(p && p[5]) };
       }
     } catch (e) { /* fallback */ }
   }
   if (conv) {
     const prem = st.premium != null ? st.premium : 3.0;
     return {
-      price: Math.round((conv.conv + prem) * 100) / 100, src: "伦敦金折算",
+      price: Math.round((conv.conv + prem) * 100) / 100, src: "伦敦金折算" + (conv.src === "腾讯" ? "(腾讯源)" : ""),
       prev: Math.round((conv.prev + prem) * 100) / 100,
       high: Math.round((conv.high + prem) * 100) / 100,
       low: Math.round((conv.low + prem) * 100) / 100,

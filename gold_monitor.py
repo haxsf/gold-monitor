@@ -365,7 +365,11 @@ def push_mkt_to_kv(mkt):
             f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/storage/kv/namespaces/{CF_KV_NS}/values/mkt-dir",
             headers={"Authorization": "Bearer " + tok},
             data=json.dumps({"d": mkt.get("d"), "up": mkt.get("up"),
-                             "ichg": mkt.get("ichg", 0), "kdate": mkt.get("kdate", "")}), timeout=8, verify=CA)
+                             "ichg": mkt.get("ichg", 0), "kdate": mkt.get("kdate", ""),
+                             "aboveMa50": mkt.get("aboveMa50"),
+                             "r5": mkt.get("r5"),
+                             "strongUp": mkt.get("strongUp", False),
+                             "strongDown": mkt.get("strongDown", False)}), timeout=8, verify=CA)
     except Exception:
         pass
 
@@ -398,9 +402,16 @@ def market_direction(st, now):
         gap = round((ma_f - ma_s) / ma_s * 100, 1)
         # v23: 国际昨夜涨幅(最新一根相对前一根收盘), 供加速器判断; 复用cl零额外请求
         intl_chg = (cl[-1] / cl[-2] - 1) * 100 if len(cl) >= 2 else 0.0
+        r5 = (cl[-1] / cl[-6] - 1) * 100 if len(cl) >= 6 else 0.0
+        above_ma50 = cl[-1] >= ma_f
+        # 12-09 验证后: MA方向单独过滤横盘日无统计优势; 必须MA方向+价格位置+5日动量三者同向才算强趋势。
+        strong_up = bool(up and above_ma50 and r5 > 0)
+        strong_down = bool((not up) and (not above_ma50) and r5 < 0)
         new = {"d": today, "up": up, "maf": round(ma_f, 1), "mas": round(ma_s, 1),
                "last": round(cl[-1], 1), "kdate": data[-1].get("date", ""),
-               "ichg": round(intl_chg, 2), "gap": gap}  # v23: 国际昨夜涨幅%; gap=均线距离
+               "ichg": round(intl_chg, 2), "gap": gap,
+               "aboveMa50": above_ma50, "r5": round(r5, 2),
+               "strongUp": strong_up, "strongDown": strong_down}
         st["mkt"] = new
         push_mkt_to_kv(new)  # v20: 同步到KV供Worker方向闸门读取
         if was_up is None:  # 首次建立基线, 不推送
@@ -411,8 +422,8 @@ def market_direction(st, now):
                 st["goldpos"] = {"d": today, "up": True, "base": None, "peak": None, "note": "金叉建仓"}
                 return (f"🌍大盘方向转多(金叉)·🎯多抓窗口开启: 伦敦金MA{MKT_FAST}({ma_f:.0f})上穿MA{MKT_SLOW}({ma_s:.0f})。"
                         f"**这是全年最宝贵的大机会——历史回测金叉建仓持有到死叉, 全周期10笔均+63.7元/克、近5年2笔均+234元/克, "
-                        f"是所有策略里唯一稳健的正期望。**操作: 现在建趋势增强仓(可用趋势仓额度放大到4万, 国际趋势强可再加), "
-                        f"建仓后耐心持有, **不要+8就跑**, 让利润奔跑; 落袋看两个信号: 大盘转死叉 或 从持仓最高价回落{V22_TRAIL:g}%(移动止盈)。"
+                        f"是所有策略里唯一稳健的正期望。**操作: 方向转好, 回落企稳后按实时到价提醒买, "
+                        f"拿住别急着小赚就跑; 落袋看两个信号: 大盘转死叉 或 从持仓最高价回落{V22_TRAIL:g}%(移动止盈)。"
                         f"注意: 18年仅约10次机会(平均1.8年一次), 样本有限, 要能扛住中途回撤, 别重仓赌。恐慌抄底(较MA200深跌{V19_PANIC_MA_PCT:g}%)另算极端档", True)
             else:
                 # v22: 死叉=趋势持仓落袋信号
@@ -432,8 +443,8 @@ def market_direction(st, now):
             st["mkt"] = new
             push_mkt_to_kv(new)
             return (f"🌍大盘接近金叉·多抓窗口临近: MA{MKT_FAST}({ma_f:.0f})距MA{MKT_SLOW}({ma_s:.0f})仅{abs(gap):.1f}%。"
-                    f"方案预调整(待命, 不动作): ①金叉确认即建趋势增强仓4万 ②国际大涨加速器(金叉+夜涨≥2%)进入戒备 "
-                    f"③短线额度留足。金叉正式确认时另发专项推送", True)
+                    f"方案预调整(待命, 不动作): 方向接近转好, 买点/止盈/止损档位会随行情浮动, "
+                    f"以实时到价提醒为准。方向正式确认时另发专项推送", True)
         return None, True  # 方向未变, 仅更新缓存
     except Exception:
         import traceback; log("MKT-ERR "+traceback.format_exc().replace(chr(10)," | ")[:300])
@@ -492,8 +503,8 @@ def intl_boost(st, price, now):
     return (f"🚀国际大涨加速·追入趋势增强仓: 国际昨夜涨{ichg:.2f}%(=国际日K{kdate}收盘), "
             f"无未来函数回测(国际昨夜涨→国内次日兑现, lag=1相关0.474): 国际涨≥2%时国内次日开盘买收盘卖71笔胜率59%均+0.49%(扣2.8成本), "
             f"**金叉期更强(55笔均+0.587%, 近年2023+达+0.925%/胜率72%)**——正好是当前多抓窗口。"
-            f"操作: 今日开盘顺势追入趋势增强仓(约{V22_TREND_CASH/10000:g}万, 国际趋势强可再加), "
-            f"建仓后耐心持有, 不要+8就跑; 落袋看死叉或从最高价回落{V22_TRAIL:g}%。"
+            f"操作: 顺势方向偏多, 回落企稳后按实时到价提醒买, "
+            f"耐心持有别小赚就跑; 落袋看死叉或从最高价回落{V22_TRAIL:g}%。"
             f"注: 同一国际K线日只提醒一次; 死叉期不用此信号(追涨打平/送钱)", True)
 
 
@@ -533,12 +544,12 @@ def v12_signals(price, meta, st, now):
     deep_drop = dh2 - price
     if deep_drop >= V17_TREND_DIP and HOLDINGS == 0 and v.get("deep_d") != today:
         v["deep_d"] = today
-        extras.append(f"🎯趋势仓2万·接货指令(大回落): 较今日高{dh2:g}已回落{deep_drop:.1f}元(≥{V17_TREND_DIP:g}), "
+        extras.append(f"🎯大回落机会: 较今日高{dh2:g}已回落{deep_drop:.1f}元(≥{V17_TREND_DIP:g}), "
                       f"国际{'趋势向上' if v.get('trend_up_d')==today else '方向待定'}。\n"
-                      f"①接: {price-V17_STOP:g}~{price:g}区间分批买入2万(约{20000/price:.0f}克), 现价{price:g}\n"
-                      f"②拿: 不设固定卖价——收盘价不破止损位就拿着; 若国际趋势启动(📈推送)可继续持有看反弹\n"
+                      f"①买: 回落企稳后按实时到价提醒买, 现价{price:g}\n"
+                      f"②拿: 拿住, 卖(止盈)/认错(止损)档位随行情浮动, 以到价提醒为准\n"
                       f"③认错: 今日收盘<{price-V17_STOP:g} → 次日开盘全部卖出(盘中刺穿不算)\n"
-                      f"④限: 接完这2万今天不再加仓; 国际日内跌≥2%当日先减半")
+                      f"④限: 机会不限流, 但别追高别扛单")
         changed = True
     if price >= dh2 - 1 and v.get("deep_d"):
         v.pop("deep_d", None); changed = True  # 反弹回日高→重新武装
@@ -622,12 +633,12 @@ def build_advisory(price, meta, st, quiet=False):
             if notes.get("trend_dir") != "up" or s - notes.get("trend_cum", 0.0) >= 1.0:
                 notes["trend_dir"], notes["trend_cum"] = "up", s
                 trend_msg = (f"近3日连涨{s:.1f}%，趋势向上。操作：不追高；"
-                             "突破795站稳后回踩795~798买2万；到803减1/3。")
+                             "回落企稳再按到价提醒买, 见好就收。")
         elif all(c < -0.2 for c in chg) and s <= -1.5:
             if notes.get("trend_dir") != "down" or notes.get("trend_cum", 0.0) - s >= 1.0:
                 notes["trend_dir"], notes["trend_cum"] = "down", s
                 trend_msg = (f"近3日连跌{s:.1f}%，趋势向下。操作："
-                             "暂无补仓弹药(11-30已774补5万)；跌破750考虑减仓1/3；反弹过782.6减仓保本。")
+                             "不追高、别扛单, 以实时到价提醒为准。")
         elif notes.get("trend_dir"):
             # 趋势信号消失 → 重置, 下次新趋势形成时立即提醒
             notes["trend_dir"], notes["trend_cum"] = "", 0.0
@@ -826,13 +837,12 @@ def verify_plan(st):
     prev = st.get("plan")
     txt = None
     if prev != plan:
-        tiers_txt = "、".join(f"{k}接{round(v/10000, 2):g}万" for k, v in plan["tiers"].items())
         head = "方案已更新" if prev else "方案校验通过(首次登记)"
         if problems:
             head = "⚠️方案校验发现问题"
+        # 12-08 11:38 用户定调: 推送不提投入金额/仓位名称, 就一套方案——方案校验文案去金额化
         txt = (f"{head}：持仓{plan['holdings']:.2f}克@{plan['cost']:g}（保本{plan['breakeven']:g}）；"
-               f"剩余弹药{plan['cash']/10000:.2f}万：{tiers_txt}；"
-               f"短线止盈{plan['short_tp']:g}；越限/止盈参考随行情自适应。")
+               f"买点/止盈/止损均为动态档位, 随当日行情浮动, 以实时到价提醒为准。")
         if problems:
             txt += "问题: " + "；".join(problems)
         st["plan"] = plan
@@ -1009,7 +1019,11 @@ def main():
     # ---- 自愈哨兵(每轮3分钟): Worker心跳停滞时本地接管+自动重部署, 每小时最多一次 ----
     # 放在所有提前return之前, 确保静默轮也能巡检(12-04 Worker卡死3小时教训)
     # 背景: 12-04 Worker因外部请求无超时+CF平台故障卡死3小时, 云端巡检任务写不到本地日志不可靠
-    if worker_alive() is not True:
+    # 12-08 13:0x 定期自检发现: 原 `is not True` 把 worker_alive() 返回 None(=检查失败fail-open,
+    #   多为CF API偶发抖动/沙箱直连探针超时) 也当成"Worker挂了", 导致每小时一次无谓重部署(日志累计25次)。
+    #   重部署是有副作用的动作, 只在【明确判定离线=False】时才做; None 保持 fail-open 不动。
+    #   Worker真挂时hb会持续停更→下一轮API恢复即返回False, 仍会自愈, 不会漏。
+    if worker_alive() is False:
         sh = st.get("selfheal") or {"t": 0}
         if _time.time() - sh.get("t", 0) > 3600 and os.path.exists("/workspace/.cf_token"):
             sh["t"] = _time.time()
@@ -1073,7 +1087,7 @@ def main():
         key = str(int(lvl))
         if price <= lvl and not tiers.get(key):
             amt = TIER_CASH[min(TIER_CASH, key=lambda b: abs(b - lvl))]
-            extras.append(f"🛡️崩盘保险档{lvl:g}已触及(极端深跌才到, 非常态机会), 建议买入约{amt/10000:g}万元")
+            extras.append(f"🛡️极端深跌已到{lvl:g}(非常态机会)：别接飞刀, 等企稳到价提醒再买")
             act = tier_acts[i] if i < len(tier_acts) else "buy768"
             gains.append(gain_estimate(price, act))
             month_progress(st, price, act, calc_est(price, act))
@@ -1225,9 +1239,9 @@ def main():
     # 12-07新增: 波动状态切换推送——趋稳/中间/动荡转变即通知, 并同步说明方案自动调整结果
     _prev_volst = st.get("volst") or {}
     if _prev_volst.get("regime") and volst.get("regime") != _prev_volst.get("regime"):
-        _adj = {"趋稳": "主仓短平快闸门开启(还差大盘金叉), 回落7接3万激活; 练习仓轨收回",
-                "中间": "主仓短平快停用, 仅1万练习仓轨活跃",
-                "动荡": "短平快全面停用(含练习仓), 大振幅期只认四档/备用金/止损, 警惕扫损"}.get(volst.get("regime"), "")
+        _adj = {"趋稳": "回落企稳即可按到价提醒买, 见好就收",
+                "中间": "只做回落企稳的机会, 到价提醒为准",
+                "动荡": "大波动期以实时到价提醒为准, 别追高别扛单"}.get(volst.get("regime"), "")
         extras.append(f"🌍波动状态转变: {_prev_volst.get('regime')}→{volst.get('regime')}"
                       f"(近5日均振幅{volst.get('avg')}%), 方案已自动调整: {_adj}")
     st["volst"] = volst
@@ -1250,13 +1264,12 @@ def main():
         n = sp.get("cnt", 0) + 1
         if main_ok:
             extras.append(
-                f"【买入】主仓3万：现价{price:g}(第{n}笔)，5分钟K不新低→买入3万；"
-                f"到{price+tp_gap:g}【卖出】；收盘<{price-sl_gap:g}【认错卖出】；连亏2笔停")
+                f"【买入】现价{price:g}，5分钟K不新低→买；"
+                f"到{price+tp_gap:g}【卖出】；收盘<{price-sl_gap:g}【认错卖出】")
         else:
-            why = "大盘死叉" if mkt_bear else f"波动{volst.get('regime','未知')}"
             extras.append(
-                f"【买入】练习仓1万：现价{price:g}({why},第{n}笔)，5分钟K不新低→买入1万；"
-                f"到{price+tp_gap:g}【卖出】；收盘<{price-sl_gap:g}【认错卖出】；只买1万")
+                f"【买入】现价{price:g}，5分钟K不新低→买；"
+                f"到{price+tp_gap:g}【卖出】；收盘<{price-sl_gap:g}【认错卖出】")
         sp["done"] = True
         sp["cnt"] = n
         changed = True
@@ -1269,16 +1282,16 @@ def main():
     res = st.get("reserve", {"a": False, "b": False})
     daydrop = (dhinfo["h"] - price) / dhinfo["h"] * 100 if dhinfo.get("h") else 0.0
     if price < RESERVE_FLOOR and not res.get("a"):
-        extras.append(f"🎯备用金极佳时机(条件A·恐慌崩跌): 金价{price:g}已跌破{RESERVE_FLOOR:g}。"
-                      f"20万备用金解禁可入场, 建议分批(如{RESERVE_FLOOR:g}/{RESERVE_FLOOR-5:g}/{RESERVE_FLOOR-10:g}各约6.7万), 禁止一把梭")
+        extras.append(f"🎯恐慌崩跌: 金价{price:g}已跌破{RESERVE_FLOOR:g}。"
+                      f"极端深跌别接飞刀, 等企稳到价提醒再买, 别追别扛")
         res["a"] = True
         changed = True
     elif price > RESERVE_FLOOR + RESET_GAP and res.get("a"):
         res["a"] = False
         changed = True
     if price < RESERVE_B_PRICE and tiers.get("756") and daydrop >= 3.0 and not res.get("b"):
-        extras.append(f"🎯备用金极佳时机(条件B·黄金坑): 四档弹药已用完仍跌破{RESERVE_B_PRICE:g}, 较日高{dhinfo['h']:g}已跌{daydrop:.1f}%, "
-                      f"恐慌抛售确认。20万备用金可分批入场, 禁止一把梭")
+        extras.append(f"🎯恐慌抛售确认: 已跌破{RESERVE_B_PRICE:g}, 较日高{dhinfo['h']:g}已跌{daydrop:.1f}%。"
+                      f"别接飞刀, 等企稳到价提醒再买")
         res["b"] = True
         changed = True
     elif price > RESERVE_B_PRICE + RESET_GAP and res.get("b"):
@@ -1337,10 +1350,7 @@ def main():
         else:
             trig = f"已跌破{period}下限 {low:g} 元/克" if price < low else None
             if trig and HOLDINGS == 0:
-                if main_ok:
-                    trig += "；短平快主仓[金叉+趋稳]: 可接≤3万(目标+8/止损-5收盘确认), 非必做, 连亏2笔停手"
-                else:
-                    trig += "；主短平快仓停用, 若回落7元到位可用1万娱乐练习仓练手(负期望·非盈利, 亏了当学费, 详见回落提醒)"
+                trig += "；回落企稳再按到价提醒买, 见好就收、别扛单"
         st["limit"] = lim_now if (lim_now and trig) else (None if not lim_now else st.get("limit"))
         if not lim_now and st.get("limit"):
             st["limit"] = None
@@ -1413,20 +1423,10 @@ def main():
     if info_only:
         log(f"INFO-SILENT (信息类不推送) price={price} kind={'策略' if advisory else '区间'}")
         return
-    # 通道分工: Worker在线时本地主告警静默(Worker每分钟覆盖), 仅本地独有消息(方案校验/v12趋势信号)照发
-    # v12信号(📈趋势/🎯吃进/⚠️转跌/📊盘中调整)依赖伦敦金原始趋势数据, worker.js无此逻辑, 必须本地发
-    v12_only = bool(extras) and any(
-        any(tag in e for tag in ("📈国际趋势", "🎯趋势吃进", "🎯重心档", "🎯趋势仓机会", "⚠️国际趋势转跌", "⚠️趋势回撤", "🛡️崩盘保险档", "📊盘中形势变化", "🌍大盘方向", "🌍波动状态转变", "🌍大盘接近金叉", "🛡️短平快已停用", "🎯趋势增强仓", "🚀国际大涨加速"))
-        for e in extras)
-    local_only = bool(plan_msg) or v12_only
-    if not local_only and worker_alive() is True:
-        log(f"ALERT-SKIP (worker在线, 本地静默防重复) price={price} extras={extras}")
-    else:
-        ok = push_wechat(title, desp)
-        log(f"ALERT ({period}) price={price} trig={trig} extras={extras} "
-            f"range={eff['high']:g}/{low:g} push={ok}")
-        if ok:
-            sync_state_to_github(st)  # 同步"已报标记"到仓库, 云端复用以防重复报
+    # 12-11 15:42 修复: worker_alive() 偶发返回False时, 本地旧兜底会推送已废弃的
+    # “跌破日间下限/低位机会”等固定阈值, 与云端动态方案冲突。本地永久不再推送微信,
+    # 只负责取数、同步趋势和自愈; Worker是唯一实时推送源。Worker真离线由自检告警。
+    log(f"ALERT-SKIP (本地禁止旧规则推送, Worker唯一推送) price={price} trig={trig} extras={extras}")
 
 if __name__ == "__main__":
     try:

@@ -24,11 +24,24 @@ jobs:
             "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev"
           )
           EXPECTED="20261217-trailing-profit-22"
+          # 版本比较: 云端版本 >= 期望版本即通过。避免部署后、同步EXPECTED前的短暂窗口
+          # 里定时心跳因"云端新、EXPECTED旧"而误报; 云端真回退(版本更小)仍会告警。
+          # 版本号格式 YYYYMMDD-slug-N: 先比日期, 再比末尾序号。
+          ver_ge() {
+            local a="$1" b="$2" da db na nb
+            da=$(printf '%s' "$a" | grep -oE '^[0-9]{8}' | head -1)
+            db=$(printf '%s' "$b" | grep -oE '^[0-9]{8}' | head -1)
+            [ -n "$da" ] && [ -n "$db" ] || return 1
+            if [ "$da" != "$db" ]; then [ "$da" -gt "$db" ] && return 0 || return 1; fi
+            na=$(printf '%s' "$a" | grep -oE '[0-9]+$' | head -1); na=${na:-0}
+            nb=$(printf '%s' "$b" | grep -oE '[0-9]+$' | head -1); nb=${nb:-0}
+            [ "$na" -ge "$nb" ]
+          }
           ok=0
           for base in "${BASES[@]}"; do
             version=$(curl -sS --max-time 15 "$base/version")
             echo "$(date -u +%FT%TZ) $base/version -> $version"
-            [ "$version" = "$EXPECTED" ] || continue
+            ver_ge "$version" "$EXPECTED" || continue
             code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$base/run?k=gold-run-20261207")
             body=$(head -c 500 /tmp/worker.out 2>/dev/null)
             echo "$(date -u +%FT%TZ) $base/run -> HTTP $code | $body"
@@ -45,7 +58,9 @@ jobs:
           audit_code=$(curl -sS -o /tmp/worker.audit -w '%{http_code}' --max-time 20 "$audit_base/audit")
           audit=$(head -c 1600 /tmp/worker.audit)
           echo "audit HTTP $audit_code | $audit"
-          [ "$audit_code" = "200" ] && printf '%s' "$audit" | grep -q "$EXPECTED"
+          audit_ver=$(printf '%s' "$audit" | grep -oE '[0-9]{8}-[a-z0-9-]+' | head -1)
+          echo "audit_build -> $audit_ver"
+          [ "$audit_code" = "200" ] && ver_ge "$audit_ver" "$EXPECTED"
 
       - name: 云端监测失败时告警
         if: failure()

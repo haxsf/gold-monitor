@@ -23,16 +23,23 @@ jobs:
             "https://gold-monitor.haxsfgold.workers.dev/run?k=gold-run-20261207"
             "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev/run?k=gold-run-20261207"
           )
+          ok=0
           for u in "${URLS[@]}"; do
             code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$u")
             body=$(head -c 500 /tmp/worker.out 2>/dev/null)
             echo "$(date -u +%FT%TZ) $u -> HTTP $code | $body"
             if [ "$code" = "200" ] && ! printf '%s' "$body" | grep -Eq '^(ERROR|PUSH-FAIL|KV-FAIL|NO-PRICE)'; then
-              exit 0
+              ok=1
+              break
             fi
           done
-          echo "all worker endpoints failed or returned business errors"
-          exit 1
+          if [ "$ok" != "1" ]; then
+            echo "all worker endpoints failed or returned business errors"
+            exit 1
+          fi
+          audit_code=$(curl -sS -o /tmp/worker.audit -w '%{http_code}' --max-time 20 "https://gold-monitor.haxsfgold.workers.dev/audit")
+          echo "audit HTTP $audit_code | $(head -c 1200 /tmp/worker.audit)"
+          [ "$audit_code" = "200" ]
 
       - name: 云端监测失败时告警
         if: failure()

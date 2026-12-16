@@ -23,7 +23,7 @@ jobs:
             "https://gold-monitor.haxsfgold.workers.dev"
             "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev"
           )
-          EXPECTED="20261216-flood10-day-10"
+          EXPECTED="20261216-flood10-day-11"
           ok=0
           for base in "${BASES[@]}"; do
             version=$(curl -sS --max-time 15 "$base/version")

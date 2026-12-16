@@ -27,9 +27,18 @@ jobs:
             code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$u")
             body=$(head -c 500 /tmp/worker.out 2>/dev/null)
             echo "$(date -u +%FT%TZ) $u -> HTTP $code | $body"
-            if [ "$code" = "200" ] && ! printf '%s' "$body" | grep -Eq '^(ERROR|PUSH-FAIL|KV-FAIL)'; then
+            if [ "$code" = "200" ] && ! printf '%s' "$body" | grep -Eq '^(ERROR|PUSH-FAIL|KV-FAIL|NO-PRICE)'; then
               exit 0
             fi
           done
           echo "all worker endpoints failed or returned business errors"
           exit 1
+
+      - name: 云端监测失败时告警
+        if: failure()
+        env:
+          GOLD_SENDKEY: ${{ secrets.GOLD_SENDKEY }}
+        run: |
+          curl -sS --max-time 15 "https://sctapi.ftqq.com/${GOLD_SENDKEY}.send" \
+            --data-urlencode "title=金价监测异常，外部心跳失败" \
+            --data-urlencode "desp=Cloudflare Worker 全部地址调用失败或返回业务异常。本地兜底可能仍在运行，但云端监测不可依赖；请检查 Worker 与数据源。" || true

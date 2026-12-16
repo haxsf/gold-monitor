@@ -15,31 +15,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: 调用云端监测 Worker（严格校验响应）
+      - name: 调用云端监测 Worker（版本与响应严格校验）
         shell: bash
         run: |
           set +e
-          URLS=(
-            "https://gold-monitor.haxsfgold.workers.dev/run?k=gold-run-20261207"
-            "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev/run?k=gold-run-20261207"
+          BASES=(
+            "https://gold-monitor.haxsfgold.workers.dev"
+            "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev"
           )
+          EXPECTED="20261216-heartbeat-fix-3"
           ok=0
-          for u in "${URLS[@]}"; do
-            code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$u")
+          for base in "${BASES[@]}"; do
+            version=$(curl -sS --max-time 15 "$base/version")
+            echo "$(date -u +%FT%TZ) $base/version -> $version"
+            [ "$version" = "$EXPECTED" ] || continue
+            code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$base/run?k=gold-run-20261207")
             body=$(head -c 500 /tmp/worker.out 2>/dev/null)
-            echo "$(date -u +%FT%TZ) $u -> HTTP $code | $body"
+            echo "$(date -u +%FT%TZ) $base/run -> HTTP $code | $body"
             if [ "$code" = "200" ] && ! printf '%s' "$body" | grep -Eq '^(ERROR|PUSH-FAIL|KV-FAIL|NO-PRICE)'; then
               ok=1
+              audit_base="$base"
               break
             fi
           done
           if [ "$ok" != "1" ]; then
-            echo "all worker endpoints failed or returned business errors"
+            echo "all worker endpoints failed, returned business errors, or ran an old build"
             exit 1
           fi
-          audit_code=$(curl -sS -o /tmp/worker.audit -w '%{http_code}' --max-time 20 "https://gold-monitor.haxsfgold.workers.dev/audit")
-          echo "audit HTTP $audit_code | $(head -c 1200 /tmp/worker.audit)"
-          [ "$audit_code" = "200" ]
+          audit_code=$(curl -sS -o /tmp/worker.audit -w '%{http_code}' --max-time 20 "$audit_base/audit")
+          audit=$(head -c 1600 /tmp/worker.audit)
+          echo "audit HTTP $audit_code | $audit"
+          [ "$audit_code" = "200" ] && printf '%s' "$audit" | grep -q "$EXPECTED"
 
       - name: 云端监测失败时告警
         if: failure()
@@ -48,4 +54,4 @@ jobs:
         run: |
           curl -sS --max-time 15 "https://sctapi.ftqq.com/${GOLD_SENDKEY}.send" \
             --data-urlencode "title=金价监测异常，外部心跳失败" \
-            --data-urlencode "desp=Cloudflare Worker 全部地址调用失败或返回业务异常。本地兜底可能仍在运行，但云端监测不可依赖；请检查 Worker 与数据源。" || true
+            --data-urlencode "desp=Cloudflare Worker 调用失败、返回业务异常或版本不一致。本地兜底可能仍在运行，但云端监测不可依赖；请检查 Worker 与数据源。" || true

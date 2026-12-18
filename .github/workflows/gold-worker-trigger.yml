@@ -23,7 +23,7 @@ jobs:
             "https://gold-monitor.haxsfgold.workers.dev"
             "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev"
           )
-          EXPECTED="20261218-entry-tiers-26"
+          EXPECTED="20261218-narrow-entry-25"
           # 版本比较: 云端版本 >= 期望版本即通过。避免部署后、同步EXPECTED前的短暂窗口
           # 里定时心跳因"云端新、EXPECTED旧"而误报; 云端真回退(版本更小)仍会告警。
           # 版本号格式 YYYYMMDD-slug-N: 先比日期, 再比末尾序号。

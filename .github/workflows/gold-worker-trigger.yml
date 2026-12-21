@@ -1,21 +1,20 @@
-name: gold-worker-external-trigger
+name: gold-worker-health-check
 
 on:
   schedule:
     - cron: "1-59/5 * * * *"
-    - cron: "3-59/5 * * * *"
   workflow_dispatch:
 
 concurrency:
-  group: gold-worker-external-trigger
+  group: gold-worker-health-check
   cancel-in-progress: false
 
 jobs:
-  trigger:
+  health:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: 调用云端监测 Worker（版本与响应严格校验）
+      - name: 检查 Worker 版本、健康与自检状态（不触发监测）
         shell: bash
         run: |
           set +e
@@ -23,16 +22,14 @@ jobs:
             "https://gold-monitor.haxsfgold.workers.dev"
             "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev"
           )
-          EXPECTED="20261219-plan-card-slim-29"
-          # 版本比较: 云端版本 >= 期望版本即通过。避免部署后、同步EXPECTED前的短暂窗口
-          # 里定时心跳因"云端新、EXPECTED旧"而误报; 云端真回退(版本更小)仍会告警。
-          # 版本号格式 YYYYMMDD-slug-N: 先比日期, 再比末尾序号。
+          EXPECTED="20261221-single-push-30"
+          # 版本比较: 云端版本 >= 期望版本即通过，避免部署后同步EXPECTED前的短暂窗口误报。
           ver_ge() {
             local a="$1" b="$2" da db na nb
             da=$(printf '%s' "$a" | grep -oE '^[0-9]{8}' | head -1)
             db=$(printf '%s' "$b" | grep -oE '^[0-9]{8}' | head -1)
             [ -n "$da" ] && [ -n "$db" ] || return 1
-            if [ "$da" != "$db" ]; then [ "$da" -gt "$db" ] && return 0 || return 1; fi
+            [ "$da" = "$db" ] || { [ "$da" -gt "$db" ]; return; }
             na=$(printf '%s' "$a" | grep -oE '[0-9]+$' | head -1); na=${na:-0}
             nb=$(printf '%s' "$b" | grep -oE '[0-9]+$' | head -1); nb=${nb:-0}
             [ "$na" -ge "$nb" ]
@@ -42,31 +39,32 @@ jobs:
             version=$(curl -sS --max-time 15 "$base/version")
             echo "$(date -u +%FT%TZ) $base/version -> $version"
             ver_ge "$version" "$EXPECTED" || continue
-            code=$(curl -sS -o /tmp/worker.out -w '%{http_code}' --max-time 45 "$base/run?k=gold-run-20261207")
-            body=$(head -c 500 /tmp/worker.out 2>/dev/null)
-            echo "$(date -u +%FT%TZ) $base/run -> HTTP $code | $body"
-            if [ "$code" = "200" ] && ! printf '%s' "$body" | grep -Eq '^(ERROR|PUSH-FAIL|KV-FAIL|NO-PRICE)'; then
-              ok=1
-              audit_base="$base"
-              break
-            fi
+
+            # 12-21: 健康检查只读 /health 与 /audit，绝不调用 /run。
+            # Cloudflare 原生 cron 是唯一业务触发源，避免多源并发造成重复推送。
+            health_code=$(curl -sS -o /tmp/worker.health -w '%{http_code}' --max-time 15 "$base/health")
+            health=$(head -c 200 /tmp/worker.health 2>/dev/null)
+            echo "$(date -u +%FT%TZ) $base/health -> HTTP $health_code | $health"
+            [ "$health_code" = "200" ] && printf '%s' "$health" | grep -q '^OK ' || continue
+
+            audit_code=$(curl -sS -o /tmp/worker.audit -w '%{http_code}' --max-time 20 "$base/audit")
+            audit=$(head -c 1600 /tmp/worker.audit 2>/dev/null)
+            echo "$(date -u +%FT%TZ) $base/audit -> HTTP $audit_code | $audit"
+            audit_ver=$(printf '%s' "$audit" | grep -oE '[0-9]{8}-[a-z0-9-]+' | head -1)
+            [ "$audit_code" = "200" ] && ver_ge "$audit_ver" "$EXPECTED" || continue
+            ok=1
+            break
           done
-          if [ "$ok" != "1" ]; then
-            echo "all worker endpoints failed, returned business errors, or ran an old build"
+          if [ "$ok" != 1 ]; then
+            echo "all worker health endpoints failed, returned invalid responses, or ran an old build"
             exit 1
           fi
-          audit_code=$(curl -sS -o /tmp/worker.audit -w '%{http_code}' --max-time 20 "$audit_base/audit")
-          audit=$(head -c 1600 /tmp/worker.audit)
-          echo "audit HTTP $audit_code | $audit"
-          audit_ver=$(printf '%s' "$audit" | grep -oE '[0-9]{8}-[a-z0-9-]+' | head -1)
-          echo "audit_build -> $audit_ver"
-          [ "$audit_code" = "200" ] && ver_ge "$audit_ver" "$EXPECTED"
 
-      - name: 云端监测失败时告警
+      - name: 云端监测异常时告警
         if: failure()
         env:
           GOLD_SENDKEY: ${{ secrets.GOLD_SENDKEY }}
         run: |
           curl -sS --max-time 15 "https://sctapi.ftqq.com/${GOLD_SENDKEY}.send" \
-            --data-urlencode "title=金价监测异常，外部心跳失败" \
-            --data-urlencode "desp=Cloudflare Worker 调用失败、返回业务异常或版本不一致。本地兜底可能仍在运行，但云端监测不可依赖；请检查 Worker 与数据源。" || true
+            --data-urlencode "title=金价监测异常，健康检查失败" \
+            --data-urlencode "desp=Cloudflare Worker 版本、健康或自检接口检查失败。业务监测仅由 Cloudflare 原生 cron 触发；请检查 Worker 与数据源。" || true

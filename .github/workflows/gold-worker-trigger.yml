@@ -31,7 +31,7 @@ jobs:
             "https://gold-monitor.haxsfgold.workers.dev"
             "https://gold-monitor.47c4efd48f328ebfde1ebea623afe299.workers.dev"
           )
-          EXPECTED="20261223-critical-write-persist-37"
+          EXPECTED="20261224-legacy-reanchor-38"
           # 版本比较: 云端版本 >= 期望版本即通过，避免部署后同步EXPECTED前的短暂窗口误报。
           ver_ge() {
             local a="$1" b="$2" da db na nb
